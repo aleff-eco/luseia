@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-import json, os, re, shlex, sys, time, urllib.error, urllib.request
+import fcntl, json, os, re, shlex, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 
 HOME = os.path.expanduser("~")
 CACHE = os.path.join(HOME, ".cache", "ai-uso.json")
+LOCAL = os.path.join(HOME, ".cache", "ai-uso-claude-code.json")
+INTERVALO, INTERVALO_FORZADO, LOCAL_VIGENTE, VIEJO = 300, 60, 600, 900
 CLAUDE_AUTH = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), ".credentials.json")
 CODEX_AUTH = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"), "auth.json")
 
@@ -60,33 +63,89 @@ def codex():
             "reinicio_semana": w.get("reset_at") or w.get("resets_at")}
 
 
-def main():
+def segundos(t):
+    if isinstance(t, str):
+        return iso(t)
+    return t / 1000 if t and t > 1e11 else t
+
+
+def guardar(ruta, datos):
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    tmp = f"{ruta}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(datos, f)
+    os.replace(tmp, ruta)
+
+
+def recibir(rl, transcript):
+    if not (rl.get("five_hour") or rl.get("seven_day")):
+        return
     try:
-        prev = json.load(open(CACHE))
-    except (OSError, ValueError):
-        prev = {}
-    datos = {}
-    ahora = time.time()
-    cuentas = (("Claude", claude, CLAUDE_AUTH, leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken")),
-               ("Codex", codex, CODEX_AUTH, leer(CODEX_AUTH, "tokens", "access_token")))
-    for nombre, fn, auth, sesion in cuentas:
-        if not sesion:
-            continue
-        anterior = prev.get(nombre, {})
-        fresco = not anterior.get("viejo") and ahora - anterior.get("actualizado", 0) < 60
-        esperando = anterior.get("reintentar", 0) > ahora and os.path.getmtime(auth) < anterior.get("fallo", 0)
-        if esperando or (fresco and not {"--forzar", "--force"} & set(sys.argv)):
-            datos[nombre] = anterior
-            continue
-        try:
-            datos[nombre] = {**fn(), "actualizado": ahora}
-        except Exception as e:
-            espera = 120
-            if isinstance(e, urllib.error.HTTPError) and (e.headers.get("retry-after") or "").isdigit():
-                espera = min(600, max(60, int(e.headers["retry-after"])))
-            datos[nombre] = {**anterior, "viejo": True, "fallo": ahora, "reintentar": ahora + espera}
+        visto = min(time.time(), os.path.getmtime(transcript))
+    except (TypeError, OSError):
+        visto = time.time()
+    with open(LOCAL + ".lock", "a") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        d = leer(LOCAL) or {}
+        nuevo = dict(d)
+        for k, r, v in (("sesion", "reinicio", "five_hour"), ("semana", "reinicio_semana", "seven_day")):
+            w = rl.get(v)
+            if not w or w.get("used_percentage") is None:
+                continue
+            reinicio = segundos(w.get("resets_at"))
+            if visto < d.get("actualizado", 0) and (reinicio or 0) <= (d.get(r) or 0):
+                continue
+            nuevo[k], nuevo[r] = w["used_percentage"], reinicio
+            nuevo["actualizado"] = max(visto, d.get("actualizado", 0))
+        if nuevo != d:
+            guardar(LOCAL, nuevo)
+
+
+def statusline():
+    entrada = sys.stdin.read()
+    try:
+        j = json.loads(entrada)
+    except ValueError:
+        j = None
+    try:
+        recibir(j.get("rate_limits") or {}, j.get("transcript_path"))
+    except Exception:
+        pass
+    if "--" in sys.argv:
+        cmd = sys.argv[sys.argv.index("--") + 1:]
+        if cmd:
+            r = subprocess.run(cmd[0] if len(cmd) == 1 else cmd, shell=len(cmd) == 1, input=entrada, text=True)
+            sys.exit(r.returncode)
+
+
+def vencidas(d, ahora):
+    d = dict(d)
+    for k, r in (("sesion", "reinicio"), ("semana", "reinicio_semana")):
+        if d.get(r) and d[r] <= ahora:
+            d[k], d[r] = 0, None
+    return d
+
+
+def espera(e, fallos):
+    ra = (e.headers.get("retry-after") or "").strip() if isinstance(e, urllib.error.HTTPError) else ""
+    if ra.isdigit():
+        return min(86400, max(60, int(ra)))
+    try:
+        return min(86400, max(60, parsedate_to_datetime(ra).timestamp() - time.time()))
+    except (TypeError, ValueError):
+        return min(3600, 120 * 2 ** fallos)
+
+
+def main():
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    json.dump(datos, open(CACHE, "w"))
+    if "--statusline" in sys.argv:
+        return statusline()
+    with open(CACHE + ".lock", "a") as candado:
+        try:
+            fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            datos = consultar()
+        except BlockingIOError:
+            datos = consultar(red=False)
 
     if "--json" in sys.argv:
         print(json.dumps(datos))
@@ -110,6 +169,43 @@ def main():
     print(texto)
     if "-v" in sys.argv:
         print("\n".join(lineas))
+
+
+def consultar(red=True):
+    try:
+        prev = json.load(open(CACHE))
+    except (OSError, ValueError):
+        prev = {}
+    local = leer(LOCAL)
+    datos = {}
+    ahora = time.time()
+    forzar = bool({"--forzar", "--force"} & set(sys.argv))
+    cuentas = (("Claude", claude, CLAUDE_AUTH, leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken")),
+               ("Codex", codex, CODEX_AUTH, leer(CODEX_AUTH, "tokens", "access_token")))
+    for nombre, fn, auth, sesion in cuentas:
+        if not sesion and not (nombre == "Claude" and local):
+            continue
+        anterior = prev.get(nombre, {})
+        if nombre == "Claude" and local and ahora - local.get("actualizado", 0) < LOCAL_VIGENTE \
+                and local["actualizado"] >= anterior.get("actualizado", 0):
+            datos[nombre] = {**anterior, **local, "fuente": "claude-code"}
+            continue
+        reautenticado = anterior.get("codigo") in (401, 403) and os.path.getmtime(auth) > anterior.get("fallo", 0)
+        esperando = anterior.get("reintentar", 0) > ahora and not reautenticado
+        reciente = ahora - max(anterior.get("actualizado", 0), anterior.get("fallo", 0)) \
+            < (INTERVALO_FORZADO if forzar else INTERVALO)
+        if not red or esperando or (reciente and not reautenticado):
+            datos[nombre] = anterior
+            continue
+        try:
+            datos[nombre] = {**fn(), "actualizado": ahora}
+        except Exception as e:
+            fallos = anterior.get("fallos", 0)
+            datos[nombre] = {**anterior, "fallo": ahora, "fallos": fallos + 1, "reintentar": ahora + espera(e, fallos),
+                             "codigo": getattr(e, "code", None)}
+    if red:
+        guardar(CACHE, datos)
+    return {n: {**vencidas(d, ahora), "viejo": ahora - d.get("actualizado", 0) > VIEJO} for n, d in datos.items()}
 
 
 def resumen(datos):

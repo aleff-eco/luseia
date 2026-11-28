@@ -88,13 +88,15 @@ $ ai-uso --forzar
 Claude 9% · Codex 3%
 ```
 
-`--forzar` omite la caché reciente y solicita una actualización. Las opciones `--waybar` y `--genmon` generan el formato que esperan esos paneles.
+`--forzar` vuelve a consultar si la última consulta tiene más de 1 minuto, salvo que el servicio haya pedido esperar. Las opciones `--waybar` y `--genmon` generan el formato que esperan esos paneles.
 
 ## Cómo funciona y privacidad
 
 Luseia lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json`. Consulta los mismos datos de uso que muestran `/usage` en Claude Code y `/status` en Codex; no renueva tokens ni envía datos a terceros.
 
-Los resultados se guardan durante 60 segundos en `~/.cache/ai-uso.json`. Si una consulta falla, conserva el último dato, lo muestra atenuado y espera antes de volver a intentarlo.
+Para Claude, la fuente principal es la propia statusline de Claude Code: el instalador añade `ai-uso --statusline` a `~/.claude/settings.json` (encadenando tu statusline si ya tenías una) y cada respuesta de Claude Code actualiza el uso sin ninguna petición extra. La API solo se consulta cuando ese dato tiene más de 10 minutos.
+
+Las consultas de red se hacen como máximo cada 5 minutos por servicio y se guardan en `~/.cache/ai-uso.json`. Si el servicio limita las consultas, Luseia espera lo que indica `Retry-After` (mínimo 1 minuto, máximo 24 horas; sin esa cabecera, de 2 minutos a 1 hora), conserva el último dato y lo atenúa si tiene más de 15 minutos. Si la ventana de 5 horas ya se reinició, muestra 0% sin consultar.
 
 Los endpoints consultados no son una API pública documentada y pueden cambiar sin aviso.
 
