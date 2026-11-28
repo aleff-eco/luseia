@@ -12,13 +12,17 @@ PlasmoidItem {
     property var datos: ({})
     property double ahora: Date.now() / 1000
     property bool cargando: false
-    readonly property var servicios: ["Claude", "Codex"]
+    property bool closeGo: false
+    readonly property var servicios: Object.keys(datos)
     readonly property bool circulo: Plasmoid.configuration.circulo
     readonly property bool libre: Plasmoid.configuration.libre
     readonly property string iconos: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/ai-uso/iconos/"
     readonly property color texto: Kirigami.Theme.textColor
     readonly property color pista: Qt.rgba(texto.r, texto.g, texto.b, 0.12)
     readonly property int duracion: Kirigami.Units.longDuration
+    readonly property bool es: (Qt.locale().uiLanguages[0] || Qt.locale().name).startsWith("es")
+
+    function t(es, en) { return root.es ? es : en }
 
     function valor(v) { return v === null || v === undefined ? null : (libre ? 100 - v : v) }
     function pct(v) { const x = valor(v); return x === null ? "–" : Math.round(x) + "%" }
@@ -35,28 +39,37 @@ PlasmoidItem {
         return (d > 0 ? d + " d " + h + " h" : h > 0 ? h + " h " + m % 60 + " min" : m + " min") + " · " + hora
     }
     function hace(d) {
-        if (d.viejo) return "Sin conexión"
-        if (!d.actualizado) return "Sin datos"
+        if (d.viejo) return t("Sin conexión", "Offline")
+        if (!d.actualizado) return t("Sin datos", "No data")
         const m = Math.round((ahora - d.actualizado) / 60)
-        return m < 1 ? "Ahora" : "Hace " + m + " min"
+        return m < 1 ? t("Ahora", "Now") : t("Hace " + m + " min", m + " min ago")
     }
     function actualizar(forzar) {
         cargando = true
         exe.connectSource("$HOME/.local/bin/ai-uso --json" + (forzar ? " --forzar" : "") + " --t" + Date.now())
+        exe.connectSource("$HOME/.local/bin/close-go estado --t" + Date.now())
+    }
+    function cambiarCloseGo(activar) {
+        closeGo = activar
+        exe.connectSource("$HOME/.local/bin/close-go " + (activar ? "on" : "off") + " --t" + Date.now())
     }
 
     preferredRepresentation: compactRepresentation
     switchWidth: Kirigami.Units.gridUnit * 12
     switchHeight: Kirigami.Units.gridUnit * 12
-    toolTipMainText: "Uso de IA"
-    toolTipSubText: servicios.map(n => n + "  " + pct((datos[n] || {}).sesion) + (libre ? " libre" : " usado")).join("\n")
+    toolTipMainText: t("Uso de IA", "AI usage") + (root.closeGo ? " · Close & Go" : "")
+    toolTipSubText: servicios.map(n => n + "  " + pct((datos[n] || {}).sesion) + (libre ? t(" libre", " left") : t(" usado", " used"))).join("\n")
 
     P5Support.DataSource {
         id: exe
         engine: "executable"
         onNewData: (source, data) => {
-            try { root.datos = JSON.parse(data["stdout"]) } catch (e) {}
-            root.cargando = false
+            if (source.indexOf("close-go") >= 0) {
+                root.closeGo = (data["stdout"] || "").trim() === "activo"
+            } else {
+                try { root.datos = JSON.parse(data["stdout"]) } catch (e) {}
+                root.cargando = false
+            }
             disconnectSource(source)
         }
     }
@@ -210,6 +223,15 @@ PlasmoidItem {
             anchors.centerIn: parent
             spacing: Kirigami.Units.largeSpacing
 
+            Kirigami.Icon {
+                visible: root.closeGo
+                source: root.iconos + "closego-symbolic.svg"
+                isMask: true
+                color: root.texto
+                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            }
+
             Repeater {
                 model: root.servicios
                 RowLayout {
@@ -240,7 +262,7 @@ PlasmoidItem {
         RowLayout {
             Layout.fillWidth: true
             Kirigami.Heading {
-                text: "Uso de IA"
+                text: root.t("Uso de IA", "AI usage")
                 level: 4
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
@@ -248,11 +270,19 @@ PlasmoidItem {
             PlasmaComponents.ToolButton {
                 icon.name: "view-refresh-symbolic"
                 display: PlasmaComponents.AbstractButton.IconOnly
-                text: "Actualizar"
+                text: root.t("Actualizar", "Refresh")
                 enabled: !root.cargando
                 onClicked: root.actualizar(true)
-                PlasmaComponents.ToolTip { text: "Actualizar ahora" }
+                PlasmaComponents.ToolTip { text: root.t("Actualizar ahora", "Refresh now") }
             }
+        }
+
+        PlasmaComponents.Label {
+            visible: root.servicios.length === 0
+            text: root.t("Inicia sesión en Claude Code o Codex para ver tu uso", "Sign in to Claude Code or Codex to see your usage")
+            wrapMode: Text.WordWrap
+            opacity: 0.7
+            Layout.fillWidth: true
         }
 
         Repeater {
@@ -294,7 +324,7 @@ PlasmoidItem {
                 }
 
                 Repeater {
-                    model: [["Sesión", "sesion", "reinicio"], ["Semana", "semana", "reinicio_semana"]]
+                    model: [[root.t("Sesión", "Session"), "sesion", "reinicio"], [root.t("Semana", "Week"), "semana", "reinicio_semana"]]
                     ColumnLayout {
                         id: limite
                         required property var modelData
@@ -326,18 +356,53 @@ PlasmoidItem {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.largeSpacing
+            Item {
+                implicitWidth: Kirigami.Units.iconSizes.medium
+                implicitHeight: Kirigami.Units.iconSizes.medium
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: Kirigami.Units.iconSizes.small; height: width
+                    source: root.iconos + "closego-symbolic.svg"
+                    isMask: true
+                    color: root.closeGo ? Kirigami.Theme.highlightColor : root.texto
+                }
+            }
+            ColumnLayout {
+                spacing: 0
+                Layout.fillWidth: true
+                PlasmaComponents.Label {
+                    text: "Close & Go"
+                    font.weight: Font.DemiBold
+                }
+                PlasmaComponents.Label {
+                    text: root.t("Sigue trabajando con la tapa cerrada", "Keep working with the lid closed")
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.7
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                }
+            }
+            PlasmaComponents.Switch {
+                checked: root.closeGo
+                onToggled: root.cambiarCloseGo(checked)
+            }
+        }
+
         Item { Layout.fillHeight: true }
 
         RowLayout {
             Layout.fillWidth: true
             Segmentado {
-                opciones: ["Usado", "Libre"]
+                opciones: [root.t("Usado", "Used"), root.t("Libre", "Left")]
                 actual: root.libre ? 1 : 0
                 onElegido: i => Plasmoid.configuration.libre = i === 1
             }
             Item { Layout.fillWidth: true }
             Segmentado {
-                opciones: ["Número", "Círculo"]
+                opciones: [root.t("Número", "Number"), root.t("Círculo", "Ring")]
                 actual: root.circulo ? 1 : 0
                 onElegido: i => Plasmoid.configuration.circulo = i === 1
             }

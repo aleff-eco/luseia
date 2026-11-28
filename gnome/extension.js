@@ -3,6 +3,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -18,9 +19,68 @@ const MENU_INDICATOR_SIZE = 32;
 const STALE_OPACITY = 128;
 const BAR_DURATION = 200;
 const TONE_CLASSES = ['ai-uso-accent', 'ai-uso-warning', 'ai-uso-critical'];
+const TEXTOS = {
+    es: {
+        cabecera: 'Uso de IA',
+        ahora: 'Ahora',
+        haceMinutos: minutes => `Hace ${minutes} min`,
+        sinConexion: 'Sin conexión',
+        sinDatos: 'Sin datos',
+        sesion: 'Sesión',
+        semana: 'Semana',
+        usado: 'usado',
+        libre: 'libre',
+        usadoTitulo: 'Usado',
+        libreTitulo: 'Libre',
+        numero: 'Número',
+        circulo: 'Círculo',
+        claude: 'Claude',
+        codex: 'Codex',
+        closeGo: 'Close & Go',
+        closeGoDescripcion: 'Sigue trabajando con la tapa cerrada',
+        actualizar: 'Actualizar ahora',
+        iniciarSesion: 'Inicia sesión en Claude Code o Codex para ver tu uso',
+        activarCloseGo: 'Activar Close & Go',
+        desactivarCloseGo: 'Desactivar Close & Go',
+        procesoTermino: (process, status) => `${process} terminó con ${status}`,
+        estadoDesconocido: state => `estado desconocido: ${state || 'vacío'}`,
+        dia: 'd',
+        hora: 'h',
+        minuto: 'min',
+    },
+    en: {
+        cabecera: 'AI usage',
+        ahora: 'Now',
+        haceMinutos: minutes => `${minutes} min ago`,
+        sinConexion: 'Offline',
+        sinDatos: 'No data',
+        sesion: 'Session',
+        semana: 'Week',
+        usado: 'used',
+        libre: 'left',
+        usadoTitulo: 'Used',
+        libreTitulo: 'Left',
+        numero: 'Number',
+        circulo: 'Ring',
+        claude: 'Claude',
+        codex: 'Codex',
+        closeGo: 'Close & Go',
+        closeGoDescripcion: 'Keep working with the lid closed',
+        actualizar: 'Refresh now',
+        iniciarSesion: 'Sign in to Claude Code or Codex to see your usage',
+        activarCloseGo: 'Enable Close & Go',
+        desactivarCloseGo: 'Disable Close & Go',
+        procesoTermino: (process, status) => `${process} exited with ${status}`,
+        estadoDesconocido: state => `unknown state: ${state || 'empty'}`,
+        dia: 'd',
+        hora: 'h',
+        minuto: 'min',
+    },
+};
+const T = TEXTOS[GLib.get_language_names()[0]?.startsWith('es') ? 'es' : 'en'];
 const LIMITS = [
-    ['Sesión', 'sesion', 'reinicio'],
-    ['Semana', 'semana', 'reinicio_semana'],
+    [T.sesion, 'sesion', 'reinicio'],
+    [T.semana, 'semana', 'reinicio_semana'],
 ];
 
 function formatPercent(value) {
@@ -38,11 +98,11 @@ function displayValue(value, showFree) {
 
 function formatAge(updated, stale, now) {
     if (stale === true)
-        return 'Sin conexión';
+        return T.sinConexion;
     if (typeof updated !== 'number' || !Number.isFinite(updated))
-        return 'Sin datos';
+        return T.sinDatos;
     const minutes = Math.max(0, Math.round((now - updated) / 60));
-    return minutes < 1 ? 'Ahora' : `Hace ${minutes} min`;
+    return minutes < 1 ? T.ahora : T.haceMinutos(minutes);
 }
 
 function formatRemaining(reset, now) {
@@ -55,11 +115,11 @@ function formatRemaining(reset, now) {
     const minutes = remainingMinutes % 60;
     let relative;
     if (days > 0)
-        relative = `${days} d ${hours} h`;
+        relative = `${days} ${T.dia} ${hours} ${T.hora}`;
     else if (hours > 0)
-        relative = `${hours} h ${minutes} min`;
+        relative = `${hours} ${T.hora} ${minutes} ${T.minuto}`;
     else
-        relative = `${minutes} min`;
+        relative = `${minutes} ${T.minuto}`;
 
     const resetDate = GLib.DateTime.new_from_unix_local(Math.trunc(reset));
     const absolute = resetDate.format(days > 0 ? '%a %H:%M' : '%H:%M') ?? '–';
@@ -79,17 +139,22 @@ function toneClass(value) {
 const UsageIndicator = GObject.registerClass(
 class UsageIndicator extends PanelMenu.Button {
     _init() {
-        super._init(0.0, 'Uso de IA');
+        super._init(0.0, T.cabecera);
         this._refreshing = false;
         this._forcePending = false;
         this._stopped = false;
         this._menuBackground = null;
         this._process = null;
+        this._closeGoStatusProcess = null;
+        this._closeGoToggleProcess = null;
+        this._closeGoRevision = 0;
+        this._closeGoVerifyTimeoutId = 0;
         this._barResizeIdleId = 0;
         this._bars = [];
         this._cancellable = new Gio.Cancellable();
         this._signals = [];
-        this._data = {Claude: {}, Codex: {}};
+        this._data = {};
+        this._serviceOrder = [];
         this._configDirectory = Gio.File.new_for_path(GLib.build_filenamev([
             GLib.get_user_config_dir(),
             'ai-uso',
@@ -98,6 +163,7 @@ class UsageIndicator extends PanelMenu.Button {
 
         this._showFree = false;
         this._circleLayout = false;
+        this._closeGo = false;
         this._loadPreferences();
         const claudeIcon = new Gio.FileIcon({
             file: Gio.File.new_for_path(GLib.build_filenamev([
@@ -109,18 +175,43 @@ class UsageIndicator extends PanelMenu.Button {
                 GLib.get_user_data_dir(), 'ai-uso', 'iconos', 'codex-symbolic.svg',
             ])),
         });
+        const closeGoIcon = new Gio.FileIcon({
+            file: Gio.File.new_for_path(GLib.build_filenamev([
+                GLib.get_user_data_dir(), 'ai-uso', 'iconos', 'closego-symbolic.svg',
+            ])),
+        });
 
         this._claude = this._createPanelService(claudeIcon);
         this._codex = this._createPanelService(codexIcon);
-        const panelBox = new St.BoxLayout({style_class: 'ai-uso-panel'});
-        panelBox.add_child(this._claude.box);
-        panelBox.add_child(this._codex.box);
-        this.add_child(panelBox);
+        this._panelBox = new St.BoxLayout({style_class: 'ai-uso-panel'});
+        this._closeGoPanelIcon = new St.Icon({
+            gicon: closeGoIcon,
+            icon_size: PANEL_LOGO_SIZE,
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._panelEmpty = new St.Label({
+            text: '–',
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-panel-empty',
+            opacity: 128,
+        });
+        this._panelBox.add_child(this._closeGoPanelIcon);
+        this._panelBox.add_child(this._panelEmpty);
+        this._panelBox.add_child(this._claude.box);
+        this._panelBox.add_child(this._codex.box);
+        this.add_child(this._panelBox);
 
         this.menu.box.add_style_class_name('ai-uso-menu');
         this._createHeader();
-        this._claudeMenu = this._createServiceMenu('Claude', claudeIcon);
-        this._codexMenu = this._createServiceMenu('Codex', codexIcon);
+        this._claudeMenu = this._createServiceMenu(T.claude, claudeIcon);
+        this._codexMenu = this._createServiceMenu(T.codex, codexIcon);
+        this._services = {
+            Claude: {panel: this._claude, menu: this._claudeMenu},
+            Codex: {panel: this._codex, menu: this._codexMenu},
+        };
+        this._createEmptyState();
+        this._createCloseGo(closeGoIcon);
         this._createFooter();
         this._connect(this.menu, 'open-state-changed', (_menu, isOpen) => {
             if (!isOpen)
@@ -128,6 +219,7 @@ class UsageIndicator extends PanelMenu.Button {
             this._readMenuBackground();
             this._syncSegments();
             this.updateDisplay();
+            this._refreshCloseGo();
         });
         this.updateDisplay();
     }
@@ -149,7 +241,7 @@ class UsageIndicator extends PanelMenu.Button {
             } catch (error) {
                 if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) &&
                     !error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                    console.error(`Uso IA: ${error.message}`);
+                    console.error(`${T.cabecera}: ${error.message}`);
             }
         });
     }
@@ -177,12 +269,12 @@ class UsageIndicator extends PanelMenu.Button {
                         file.replace_contents_finish(result);
                     } catch (error) {
                         if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                            console.error(`Uso IA: ${error.message}`);
+                            console.error(`${T.cabecera}: ${error.message}`);
                     }
                 }
             );
         } catch (error) {
-            console.error(`Uso IA: ${error.message}`);
+            console.error(`${T.cabecera}: ${error.message}`);
         }
     }
 
@@ -201,7 +293,7 @@ class UsageIndicator extends PanelMenu.Button {
         const item = this._createStaticItem('ai-uso-header-item');
         const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-header'});
         const title = new St.Label({
-            text: 'Uso de IA',
+            text: T.cabecera,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'ai-uso-title',
@@ -209,7 +301,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._refreshButton = new St.Button({
             can_focus: true,
             reactive: true,
-            accessible_name: 'Actualizar ahora',
+            accessible_name: T.actualizar,
             style_class: 'ai-uso-icon-button',
             child: new St.Icon({icon_name: 'view-refresh-symbolic', icon_size: 16}),
         });
@@ -343,7 +435,7 @@ class UsageIndicator extends PanelMenu.Button {
             style_class: 'ai-uso-identity',
         });
         identity.add_child(new St.Label({text: name, style_class: 'ai-uso-service-name'}));
-        const status = new St.Label({text: 'Sin datos', style_class: 'ai-uso-status'});
+        const status = new St.Label({text: T.sinDatos, style_class: 'ai-uso-status'});
         status.opacity = 178;
         identity.add_child(status);
         const percent = new St.Label({
@@ -364,6 +456,7 @@ class UsageIndicator extends PanelMenu.Button {
         }
         item.add_child(content);
         return {
+            item,
             indicator,
             logo,
             circle: circle.actor,
@@ -373,6 +466,18 @@ class UsageIndicator extends PanelMenu.Button {
             percent,
             limits,
         };
+    }
+
+    _createEmptyState() {
+        this._emptyItem = this._createStaticItem('ai-uso-empty-item');
+        const label = new St.Label({
+            text: T.iniciarSesion,
+            x_expand: true,
+            style_class: 'ai-uso-empty-label',
+        });
+        label.clutter_text.line_wrap = true;
+        label.opacity = 178;
+        this._emptyItem.add_child(label);
     }
 
     _createLimit(label) {
@@ -420,13 +525,13 @@ class UsageIndicator extends PanelMenu.Button {
     _createFooter() {
         const item = this._createStaticItem('ai-uso-footer-item');
         const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-footer'});
-        this._usageSegment = this._createSegmented(['Usado', 'Libre'], index => {
+        this._usageSegment = this._createSegmented([T.usadoTitulo, T.libreTitulo], index => {
             this._showFree = index === 1;
             this._savePreferences();
             this._syncSegments();
             this.updateDisplay();
         });
-        this._layoutSegment = this._createSegmented(['Número', 'Círculo'], index => {
+        this._layoutSegment = this._createSegmented([T.numero, T.circulo], index => {
             this._circleLayout = index === 1;
             this._savePreferences();
             this._syncSegments();
@@ -435,6 +540,59 @@ class UsageIndicator extends PanelMenu.Button {
         row.add_child(this._usageSegment.actor);
         row.add_child(new St.Widget({x_expand: true}));
         row.add_child(this._layoutSegment.actor);
+        item.add_child(row);
+    }
+
+    _createCloseGo(gicon) {
+        const item = this._createStaticItem('ai-uso-close-go-item');
+        const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-close-go'});
+        const iconSlot = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
+        });
+        iconSlot.set_size(MENU_INDICATOR_SIZE, MENU_INDICATOR_SIZE);
+        this._closeGoMenuIcon = new St.Icon({
+            gicon,
+            icon_size: PANEL_LOGO_SIZE,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        iconSlot.add_child(this._closeGoMenuIcon);
+
+        const identity = new St.BoxLayout({
+            vertical: true,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-identity',
+        });
+        identity.add_child(new St.Label({
+            text: T.closeGo,
+            style_class: 'ai-uso-close-go-title',
+        }));
+        const subtitle = new St.Label({
+            text: T.closeGoDescripcion,
+            x_expand: true,
+            style_class: 'ai-uso-close-go-subtitle',
+        });
+        subtitle.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        subtitle.opacity = 178;
+        identity.add_child(subtitle);
+
+        this._closeGoSwitch = new PopupMenu.Switch(false);
+        this._closeGoSwitch.reactive = false;
+        this._closeGoButton = new St.Button({
+            can_focus: true,
+            reactive: true,
+            accessible_name: T.activarCloseGo,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-switch-button',
+            child: this._closeGoSwitch,
+        });
+        this._connect(this._closeGoButton, 'clicked', () => {
+            this._toggleCloseGo(!this._closeGo);
+        });
+        row.add_child(iconSlot);
+        row.add_child(identity);
+        row.add_child(this._closeGoButton);
         item.add_child(row);
     }
 
@@ -504,6 +662,155 @@ class UsageIndicator extends PanelMenu.Button {
         actor.remove_style_class_name('ai-uso-critical');
         if (typeof value === 'number' && Number.isFinite(value) && value >= 80)
             actor.add_style_class_name(value >= 95 ? 'ai-uso-critical' : 'ai-uso-warning');
+    }
+
+    _setData(data) {
+        const nextData = {};
+        const serviceOrder = [];
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+            for (const [name, usage] of Object.entries(data)) {
+                const serviceName = Object.keys(this._services)
+                    .find(candidate => candidate.toLowerCase() === name.toLowerCase());
+                if (!serviceName || serviceOrder.includes(serviceName))
+                    continue;
+                nextData[serviceName] = usage && typeof usage === 'object' ? usage : {};
+                serviceOrder.push(serviceName);
+            }
+        }
+        this._data = nextData;
+        this._serviceOrder = serviceOrder;
+    }
+
+    _syncServiceActors() {
+        const visibleServices = new Set(this._serviceOrder);
+        for (const [name, service] of Object.entries(this._services)) {
+            const visible = visibleServices.has(name);
+            service.panel.box.visible = visible;
+            service.menu.item.visible = visible;
+        }
+
+        const empty = this._serviceOrder.length === 0;
+        this._emptyItem.visible = empty;
+        this._panelEmpty.visible = empty && !this._closeGo;
+        for (const [index, name] of this._serviceOrder.entries()) {
+            const service = this._services[name];
+            this._panelBox.set_child_at_index(service.panel.box, index + 2);
+            this.menu.box.set_child_at_index(service.menu.item, index + 1);
+        }
+        if (empty)
+            this.menu.box.set_child_at_index(this._emptyItem, 1);
+    }
+
+    _setCloseGoState(active) {
+        this._closeGo = active;
+        this._closeGoPanelIcon.visible = active;
+        this._panelEmpty.visible = this._serviceOrder.length === 0 && !active;
+        this._closeGoSwitch.state = active;
+        this._closeGoButton.accessible_name = active
+            ? T.desactivarCloseGo
+            : T.activarCloseGo;
+        this._closeGoMenuIcon.remove_style_class_name('ai-uso-accent');
+        if (active)
+            this._closeGoMenuIcon.add_style_class_name('ai-uso-accent');
+    }
+
+    _setCloseGoBusy(busy) {
+        if (!this._closeGoButton || this._stopped)
+            return;
+        this._closeGoButton.reactive = !busy;
+        this._closeGoButton.can_focus = !busy;
+    }
+
+    _closeGoExecutable() {
+        return GLib.build_filenamev([
+            GLib.get_home_dir(), '.local', 'bin', 'close-go',
+        ]);
+    }
+
+    _refreshCloseGo() {
+        if (this._stopped || this._closeGoStatusProcess || this._closeGoToggleProcess)
+            return;
+        const revision = this._closeGoRevision;
+        let process;
+        try {
+            process = Gio.Subprocess.new(
+                [this._closeGoExecutable(), 'estado'],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+            );
+            this._closeGoStatusProcess = process;
+        } catch (error) {
+            console.error(`${T.closeGo}: ${error.message}`);
+            return;
+        }
+        process.communicate_utf8_async(null, this._cancellable, (source, result) => {
+            try {
+                const [, stdout, stderr] = source.communicate_utf8_finish(result);
+                if (!source.get_successful())
+                    throw new Error(stderr.trim() || T.procesoTermino('close-go', source.get_exit_status()));
+                const state = stdout.trim();
+                if (state !== 'activo' && state !== 'inactivo')
+                    throw new Error(T.estadoDesconocido(state));
+                if (!this._stopped && revision === this._closeGoRevision)
+                    this._setCloseGoState(state === 'activo');
+            } catch (error) {
+                if (!this._stopped)
+                    console.error(`${T.closeGo}: ${error.message}`);
+            } finally {
+                if (this._closeGoStatusProcess === source)
+                    this._closeGoStatusProcess = null;
+            }
+        });
+    }
+
+    _toggleCloseGo(active) {
+        if (this._stopped || this._closeGoToggleProcess)
+            return;
+        const previous = this._closeGo;
+        const revision = ++this._closeGoRevision;
+        this._setCloseGoState(active);
+        this._setCloseGoBusy(true);
+        let process;
+        try {
+            process = Gio.Subprocess.new(
+                [this._closeGoExecutable(), active ? 'on' : 'off'],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+            );
+            this._closeGoToggleProcess = process;
+        } catch (error) {
+            this._setCloseGoState(previous);
+            this._setCloseGoBusy(false);
+            console.error(`${T.closeGo}: ${error.message}`);
+            return;
+        }
+        process.communicate_utf8_async(null, this._cancellable, (source, result) => {
+            let successful = false;
+            try {
+                const [, , stderr] = source.communicate_utf8_finish(result);
+                if (!source.get_successful())
+                    throw new Error(stderr.trim() || T.procesoTermino('close-go', source.get_exit_status()));
+                successful = true;
+            } catch (error) {
+                if (!this._stopped && revision === this._closeGoRevision) {
+                    this._setCloseGoState(previous);
+                    console.error(`${T.closeGo}: ${error.message}`);
+                }
+            } finally {
+                if (this._closeGoToggleProcess === source)
+                    this._closeGoToggleProcess = null;
+                this._setCloseGoBusy(false);
+                if (successful && !this._stopped && !this._closeGoVerifyTimeoutId) {
+                    this._closeGoVerifyTimeoutId = GLib.timeout_add(
+                        GLib.PRIORITY_DEFAULT,
+                        1500,
+                        () => {
+                            this._closeGoVerifyTimeoutId = 0;
+                            this._refreshCloseGo();
+                            return GLib.SOURCE_REMOVE;
+                        }
+                    );
+                }
+            }
+        });
     }
 
     _setBar(bar, displayedValue, usedValue) {
@@ -582,8 +889,11 @@ class UsageIndicator extends PanelMenu.Button {
         if (this._stopped)
             return;
         const now = GLib.DateTime.new_now_local().to_unix();
-        this._updateService(this._data.Claude, this._claude, this._claudeMenu, now);
-        this._updateService(this._data.Codex, this._codex, this._codexMenu, now);
+        this._syncServiceActors();
+        for (const name of this._serviceOrder) {
+            const service = this._services[name];
+            this._updateService(this._data[name], service.panel, service.menu, now);
+        }
         this._syncSegments();
     }
 
@@ -599,6 +909,7 @@ class UsageIndicator extends PanelMenu.Button {
     refresh(force = false) {
         if (this._stopped)
             return;
+        this._refreshCloseGo();
         if (this._refreshing) {
             this._forcePending ||= force;
             return;
@@ -617,25 +928,22 @@ class UsageIndicator extends PanelMenu.Button {
             );
         } catch (error) {
             this._setRefreshing(false);
-            console.error(`Uso IA: ${error.message}`);
+            console.error(`${T.cabecera}: ${error.message}`);
             return;
         }
         this._process.communicate_utf8_async(null, this._cancellable, (source, result) => {
             try {
                 const [, stdout, stderr] = source.communicate_utf8_finish(result);
                 if (!source.get_successful())
-                    throw new Error(stderr.trim() || `ai-uso terminó con ${source.get_exit_status()}`);
+                    throw new Error(stderr.trim() || T.procesoTermino('ai-uso', source.get_exit_status()));
                 const data = JSON.parse(stdout);
                 if (!this._stopped) {
-                    this._data = {
-                        Claude: data.Claude ?? data.claude ?? {},
-                        Codex: data.Codex ?? data.codex ?? {},
-                    };
+                    this._setData(data);
                     this.updateDisplay();
                 }
             } catch (error) {
                 if (!this._stopped)
-                    console.error(`Uso IA: ${error.message}`);
+                    console.error(`${T.cabecera}: ${error.message}`);
             } finally {
                 if (this._process === source)
                     this._process = null;
@@ -654,6 +962,14 @@ class UsageIndicator extends PanelMenu.Button {
         this._cancellable.cancel();
         this._process?.force_exit();
         this._process = null;
+        this._closeGoStatusProcess?.force_exit();
+        this._closeGoStatusProcess = null;
+        this._closeGoToggleProcess?.force_exit();
+        this._closeGoToggleProcess = null;
+        if (this._closeGoVerifyTimeoutId) {
+            GLib.Source.remove(this._closeGoVerifyTimeoutId);
+            this._closeGoVerifyTimeoutId = 0;
+        }
         if (this._barResizeIdleId) {
             GLib.Source.remove(this._barResizeIdleId);
             this._barResizeIdleId = 0;

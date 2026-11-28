@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+YO="$(readlink -f "$0")"
+UNIDAD=close-go
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+RESPALDO="$CONFIG/luseia/tapa.bak"
+PERFIL="$CONFIG/luseia/perfil.bak"
+BATERIA_MINIMA=10
+KDE_PERFILES=(AC Battery LowBattery)
+XFCE_CLAVES=(lid-action-on-ac lid-action-on-battery inactivity-on-ac inactivity-on-battery)
+
+IDIOMA="${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}"
+if [[ "$IDIOMA" == es* ]]; then
+  NO_ACTIVA="No se pudo activar Close & Go"; POR_QUE="Sigue trabajando con la tapa cerrada"; USO="Uso: close-go [on|off|alternar|estado]"
+else
+  NO_ACTIVA="Could not enable Close & Go"; POR_QUE="Keep working with the lid closed"; USO="Usage: close-go [on|off|toggle|status]"
+fi
+
+activo() { systemctl --user is-active -q "$UNIDAD"; }
+es_kde() { [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && command -v kwriteconfig6 >/dev/null; }
+es_xfce() { [[ "${XDG_CURRENT_DESKTOP:-}" == *XFCE* ]] && command -v xfconf-query >/dev/null; }
+
+recargar_kde() {
+  busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement \
+    org.kde.Solid.PowerManagement reparseConfiguration
+}
+
+tapa_cerrada() {
+  [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed 2>/dev/null)" = "b true" ]
+}
+
+en_bateria() { grep -qx Discharging /sys/class/power_supply/BAT*/status 2>/dev/null; }
+
+ahorrar() {
+  command -v powerprofilesctl >/dev/null && grep -q power-saver <<< "$(powerprofilesctl list 2>/dev/null)" || return 0
+  mkdir -p "${PERFIL%/*}"
+  powerprofilesctl get > "$PERFIL"
+  powerprofilesctl set power-saver || true
+}
+
+devolver() {
+  [ -f "$PERFIL" ] || return 0
+  powerprofilesctl set "$(cat "$PERFIL")" || true
+  rm -f "$PERFIL"
+}
+
+bateria() {
+  local ahora=0 total=0 descargando=0 b
+  for b in /sys/class/power_supply/BAT*; do
+    [ -r "$b/status" ] || continue
+    [ "$(cat "$b/status")" = Discharging ] && descargando=1
+    if [ -r "$b/energy_full" ]; then
+      ahora=$((ahora + $(cat "$b/energy_now"))); total=$((total + $(cat "$b/energy_full")))
+    elif [ -r "$b/charge_full" ]; then
+      ahora=$((ahora + $(cat "$b/charge_now"))); total=$((total + $(cat "$b/charge_full")))
+    fi
+  done
+  if [ "$descargando" = 1 ] && [ "$total" -gt 0 ]; then echo $((ahora * 100 / total)); else echo 100; fi
+}
+
+case "${1:-estado}" in
+  on)
+    activo && { echo activo; exit 0; }
+    systemctl --user reset-failed "$UNIDAD" 2>/dev/null || true
+    systemd-run --user -q --unit="$UNIDAD" --description="Close & Go" \
+      -E XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-}" -E XDG_CONFIG_HOME="$CONFIG" \
+      -p ExecStartPre="\"$YO\" preparar" -p ExecStopPost="\"$YO\" restaurar" \
+      "$YO" mantener
+    sleep 1
+    if activo; then echo activo; else echo "$NO_ACTIVA" >&2; exit 1; fi ;;
+  off)
+    if activo; then systemctl --user stop "$UNIDAD"; fi
+    if [ -f "$RESPALDO" ] || [ -f "$PERFIL" ]; then "$YO" restaurar; fi
+    echo inactivo ;;
+  alternar|toggle)
+    if activo; then "$YO" off; else "$YO" on; fi ;;
+  estado|status)
+    case "$(systemctl --user show -p ActiveState --value "$UNIDAD" 2>/dev/null || true)" in
+      active) echo activo ;;
+      activating|deactivating|reloading) echo inactivo ;;
+      *)
+        if [ -f "$RESPALDO" ] || [ -f "$PERFIL" ]; then "$YO" restaurar; fi
+        echo inactivo ;;
+    esac ;;
+  preparar)
+    if [ -f "$RESPALDO" ]; then "$YO" restaurar; fi
+    mkdir -p "${RESPALDO%/*}"
+    : > "$RESPALDO.tmp"
+    if es_kde; then
+      for p in "${KDE_PERFILES[@]}"; do
+        echo "kde $p $(kreadconfig6 --file powerdevilrc --group "$p" --group SuspendAndShutdown --key LidAction)" >> "$RESPALDO.tmp"
+      done
+    fi
+    if es_xfce; then
+      for k in "${XFCE_CLAVES[@]}"; do
+        echo "xfce $k $(xfconf-query -c xfce4-power-manager -p "/xfce4-power-manager/$k" 2>/dev/null || true)" >> "$RESPALDO.tmp"
+      done
+    fi
+    mv "$RESPALDO.tmp" "$RESPALDO"
+    if es_kde; then
+      for p in "${KDE_PERFILES[@]}"; do
+        kwriteconfig6 --file powerdevilrc --group "$p" --group SuspendAndShutdown --key LidAction 64
+      done
+      recargar_kde
+    fi
+    if es_xfce; then
+      for k in "${XFCE_CLAVES[@]}"; do
+        xfconf-query -c xfce4-power-manager -p "/xfce4-power-manager/$k" -n -t uint -s 0
+      done
+    fi ;;
+  mantener)
+    envoltura=()
+    if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] && command -v gnome-session-inhibit >/dev/null; then
+      envoltura=(gnome-session-inhibit --inhibit suspend --reason "Close & Go")
+    fi
+    exec "${envoltura[@]}" systemd-inhibit --what=sleep:handle-lid-switch --mode=block \
+      --who="Close & Go" --why="$POR_QUE" "$YO" vigilar ;;
+  vigilar)
+    while sleep 5; do
+      if [ "$(bateria)" -le "$BATERIA_MINIMA" ]; then exit 0; fi
+      if tapa_cerrada && en_bateria; then
+        [ -f "$PERFIL" ] || ahorrar
+      else
+        devolver
+      fi
+    done ;;
+  restaurar)
+    devolver
+    [ -f "$RESPALDO" ] || exit 0
+    kde=0
+    while read -r tipo clave valor; do
+      case "$tipo" in
+        kde)
+          kde=1
+          if [ -n "${valor:-}" ]; then
+            kwriteconfig6 --file powerdevilrc --group "$clave" --group SuspendAndShutdown --key LidAction "$valor"
+          else
+            kwriteconfig6 --file powerdevilrc --group "$clave" --group SuspendAndShutdown --key LidAction --delete
+          fi ;;
+        xfce)
+          if [ -n "${valor:-}" ]; then
+            xfconf-query -c xfce4-power-manager -p "/xfce4-power-manager/$clave" -n -t uint -s "$valor"
+          else
+            xfconf-query -c xfce4-power-manager -p "/xfce4-power-manager/$clave" -r || true
+          fi ;;
+      esac
+    done < "$RESPALDO"
+    rm -f "$RESPALDO"
+    if [ "$kde" = 1 ]; then recargar_kde || true; fi ;;
+  *)
+    echo "$USO" >&2; exit 2 ;;
+esac

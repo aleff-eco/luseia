@@ -18,6 +18,10 @@
     font-size: 0.85em;
 }
 
+.ai-uso-panel-empty {
+    font-size: 0.85em;
+}
+
 .ai-uso-menu {
     width: 17em;
 }
@@ -38,12 +42,14 @@
 }
 
 .ai-uso-header,
-.ai-uso-footer {
+.ai-uso-footer,
+.ai-uso-close-go {
     spacing: 12px;
 }
 
 .ai-uso-title,
-.ai-uso-service-name {
+.ai-uso-service-name,
+.ai-uso-close-go-title {
     font-weight: 600;
 }
 
@@ -72,6 +78,18 @@
     padding: 8px 16px;
 }
 
+.ai-uso-empty-item {
+    padding: 12px 16px;
+}
+
+.ai-uso-empty-label {
+    font-size: 0.82em;
+}
+
+.ai-uso-close-go-item {
+    padding: 8px 16px 12px;
+}
+
 .ai-uso-service-content {
     spacing: 12px;
 }
@@ -85,10 +103,22 @@
 }
 
 .ai-uso-status,
+.ai-uso-close-go-subtitle,
 .ai-uso-limit-value,
 .ai-uso-limit-reset,
 .ai-uso-segment-button {
     font-size: 0.82em;
+}
+
+.ai-uso-switch-button {
+    padding: 0;
+    background-color: transparent;
+}
+
+.ai-uso-switch-button:hover,
+.ai-uso-switch-button:focus,
+.ai-uso-switch-button:active {
+    background-color: transparent;
 }
 
 .ai-uso-menu-percent {

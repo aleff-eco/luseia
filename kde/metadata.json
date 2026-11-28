@@ -2,7 +2,7 @@
   "KPlugin": {
     "Id": "com.aleffeco.aiuso",
     "Name": "Luseia",
-    "Description": "Uso de Claude Code y Codex en el panel",
+    "Description": "Claude Code and Codex usage in your panel",
     "Icon": "utilities-system-monitor",
     "Version": "1.0",
     "License": "MIT",
@@ -12,7 +12,8 @@
         "Name": "Aleff Espinosa Cordova"
       }
     ],
-    "Website": "https://github.com/aleff-eco/luseia"
+    "Website": "https://github.com/aleff-eco/luseia",
+    "Description[es]": "Uso de Claude Code y Codex en el panel"
   },
   "KPackageStructure": "Plasma/Applet",
   "X-Plasma-API-Minimum-Version": "6.0"

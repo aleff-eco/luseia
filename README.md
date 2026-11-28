@@ -1,6 +1,6 @@
 # Luseia
 
-Consulta el porcentaje usado de Claude Code y Codex directamente en el panel de Linux.
+Consulta el porcentaje usado de Claude Code y Codex directamente en el panel de Linux, y deja a tus agentes trabajando con la tapa cerrada.
 
 ## Vista rápida
 
@@ -17,6 +17,23 @@ Círculo: (✳)   (⌘)
 - Cambia a naranja desde 80% usado y a rojo desde 95%.
 - Usa caché, espera entre reintentos y respeta los límites de consulta.
 - No requiere dependencias externas de Python.
+- Se muestra en español o inglés según el idioma del sistema.
+- **Close & Go**: un interruptor para cerrar la tapa sin que la laptop se suspenda.
+
+## Close & Go
+
+Activa el interruptor en el menú del widget (o `close-go on`) y cierra la tapa: la pantalla se apaga, pero la laptop no se suspende y tus agentes siguen trabajando. Mientras está activo, el panel muestra un icono de laptop.
+
+- Bloquea la suspensión por tapa e inactividad con `systemd-inhibit`; en KDE cambia temporalmente la acción de la tapa a «apagar pantalla».
+- Con la tapa cerrada y sin cargador pasa al perfil de ahorro de energía; al abrir la tapa o conectar el cargador vuelve a tu perfil.
+- Al desactivarlo (`close-go off`) restaura tu configuración y tu perfil de energía anteriores.
+- Se desactiva solo si la batería baja al 10% sin cargador, y no se mantiene tras reiniciar.
+
+```console
+$ close-go on       # activar
+$ close-go off      # desactivar
+$ close-go estado   # activo | inactivo
+```
 
 ## Compatibilidad
 
@@ -29,7 +46,7 @@ Círculo: (✳)   (⌘)
 ## Requisitos
 
 - Python 3.8 o posterior.
-- Una sesión iniciada en `claude` y otra en `codex`. Si falta alguna, su valor aparece como `–`.
+- Sesión iniciada en `claude`, en `codex` o en ambos. Solo se muestra la IA con sesión iniciada.
 
 ## Instalación
 
@@ -42,7 +59,7 @@ Después de instalar:
 - KDE Plasma: haz clic derecho en el panel, elige «Añadir widgets» y añade «Luseia».
 - GNOME: cierra la sesión y vuelve a entrar. Si la extensión no queda activa, ejecuta `gnome-extensions enable ai-uso@aleffeco`.
 
-El instalador copia el comando en `~/.local/bin/ai-uso` y los iconos en `~/.local/share/ai-uso/iconos/`.
+El instalador copia los comandos `ai-uso` y `close-go` en `~/.local/bin/` y los iconos en `~/.local/share/ai-uso/iconos/`.
 
 ## Uso desde terminal
 
@@ -87,7 +104,7 @@ Desde el repositorio clonado:
 bash install.sh --desinstalar
 ```
 
-Esto elimina el comando, los iconos, la caché y la integración instalada para KDE o GNOME.
+Esto desactiva Close & Go y elimina los comandos, los iconos, la caché y la integración instalada para KDE o GNOME.
 
 ## Créditos de iconos
 
