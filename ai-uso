@@ -67,14 +67,15 @@ def main():
         prev = {}
     datos = {}
     ahora = time.time()
-    cuentas = (("Claude", claude, leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken")),
-               ("Codex", codex, leer(CODEX_AUTH, "tokens", "access_token")))
-    for nombre, fn, sesion in cuentas:
+    cuentas = (("Claude", claude, CLAUDE_AUTH, leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken")),
+               ("Codex", codex, CODEX_AUTH, leer(CODEX_AUTH, "tokens", "access_token")))
+    for nombre, fn, auth, sesion in cuentas:
         if not sesion:
             continue
         anterior = prev.get(nombre, {})
         fresco = not anterior.get("viejo") and ahora - anterior.get("actualizado", 0) < 60
-        if anterior.get("reintentar", 0) > ahora or (fresco and not {"--forzar", "--force"} & set(sys.argv)):
+        esperando = anterior.get("reintentar", 0) > ahora and os.path.getmtime(auth) < anterior.get("fallo", 0)
+        if esperando or (fresco and not {"--forzar", "--force"} & set(sys.argv)):
             datos[nombre] = anterior
             continue
         try:
@@ -82,8 +83,8 @@ def main():
         except Exception as e:
             espera = 120
             if isinstance(e, urllib.error.HTTPError) and (e.headers.get("retry-after") or "").isdigit():
-                espera = max(60, int(e.headers["retry-after"]))
-            datos[nombre] = {**anterior, "viejo": True, "reintentar": ahora + espera}
+                espera = min(600, max(60, int(e.headers["retry-after"])))
+            datos[nombre] = {**anterior, "viejo": True, "fallo": ahora, "reintentar": ahora + espera}
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     json.dump(datos, open(CACHE, "w"))
 
