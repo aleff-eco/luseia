@@ -30,6 +30,21 @@ Añade «Monitor genérico» al panel y en sus propiedades:
 - Comando: `/home/TU_USUARIO/.local/bin/ai-uso --genmon` (Genmon no expande `~`)
 - Periodo: `180` s
 
+## Cinnamon (Linux Mint)
+
+Instala el applet «Command Runner» desde Configuración del sistema → Applets → Descargar y configúralo con:
+
+- Comando: `/home/TU_USUARIO/.local/bin/ai-uso`
+- Intervalo: `180` s
+
+## MATE
+
+Añade el applet «Comando» al panel (paquete `mate-applets`) con el comando `/home/TU_USUARIO/.local/bin/ai-uso` e intervalo de `180` s.
+
+## Close & Go en cualquier panel
+
+Asigna un atajo de teclado o un lanzador a `close-go toggle`. Para saber si está activo: `close-go status`.
+
 ## Polybar
 
 ```ini

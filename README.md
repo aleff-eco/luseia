@@ -24,7 +24,7 @@ Círculo: (✳)   (⌘)
 
 Activa el interruptor en el menú del widget (o `close-go on`) y cierra la tapa: la pantalla se apaga, pero la laptop no se suspende y tus agentes siguen trabajando. Mientras está activo, el panel muestra un icono de laptop.
 
-- Bloquea la suspensión por tapa e inactividad con `systemd-inhibit`; en KDE cambia temporalmente la acción de la tapa a «apagar pantalla».
+- Bloquea la suspensión por tapa e inactividad con `systemd-inhibit` y ajusta temporalmente el gestor de energía de KDE, XFCE, Cinnamon o MATE para que la tapa solo apague la pantalla.
 - Con la tapa cerrada y sin cargador pasa al perfil de ahorro de energía; al abrir la tapa o conectar el cargador vuelve a tu perfil.
 - Al desactivarlo (`close-go off`) restaura tu configuración y tu perfil de energía anteriores.
 - Se desactiva solo si la batería baja al 10% sin cargador, y no se mantiene tras reiniciar.
@@ -41,11 +41,13 @@ $ close-go estado   # activo | inactivo
 |---|---|---|
 | KDE Plasma 6 | Kubuntu, Fedora KDE, KDE neon, Arch Linux | Widget «Luseia» en el panel |
 | GNOME 45–50 | Ubuntu 24.04+, Fedora, Debian 13 | Extensión en la barra superior |
+| Cinnamon, MATE | Linux Mint, Ubuntu MATE | Applet de comando; consulta [otros/README.md](otros/README.md) |
 | XFCE, Waybar, Polybar, i3 | Xubuntu, Arch Linux y derivadas | Comando para el panel; consulta [otros/README.md](otros/README.md) |
 
 ## Requisitos
 
 - Python 3.8 o posterior.
+- systemd para Close & Go (Ubuntu, Fedora, Debian, Arch, Mint, openSUSE y la mayoría de distros).
 - Sesión iniciada en `claude`, en `codex` o en ambos. Solo se muestra la IA con sesión iniciada.
 
 ## Instalación

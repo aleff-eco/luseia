@@ -9,6 +9,9 @@ PERFIL="$CONFIG/luseia/perfil.bak"
 BATERIA_MINIMA=10
 KDE_PERFILES=(AC Battery LowBattery)
 XFCE_CLAVES=(lid-action-on-ac lid-action-on-battery inactivity-on-ac inactivity-on-battery)
+CINNAMON=(org.cinnamon.settings-daemon.plugins.power "lid-close-ac-action:'blank'" "lid-close-battery-action:'blank'" \
+  sleep-inactive-ac-timeout:0 sleep-inactive-battery-timeout:0)
+MATE=(org.mate.power-manager "action-lid-ac:'blank'" "action-lid-battery:'blank'" sleep-computer-ac:0 sleep-computer-battery:0)
 
 IDIOMA="${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}"
 if [[ "$IDIOMA" == es* ]]; then
@@ -19,6 +22,13 @@ fi
 
 activo() { systemctl --user is-active -q "$UNIDAD"; }
 es_kde() { [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && command -v kwriteconfig6 >/dev/null; }
+ajustes_gsettings() {
+  case "${XDG_CURRENT_DESKTOP:-}" in
+    *Cinnamon*) printf '%s\n' "${CINNAMON[@]}" ;;
+    *MATE*) printf '%s\n' "${MATE[@]}" ;;
+  esac
+}
+
 es_xfce() { [[ "${XDG_CURRENT_DESKTOP:-}" == *XFCE* ]] && command -v xfconf-query >/dev/null; }
 
 recargar_kde() {
@@ -97,7 +107,20 @@ case "${1:-estado}" in
         echo "xfce $k $(xfconf-query -c xfce4-power-manager -p "/xfce4-power-manager/$k" 2>/dev/null || true)" >> "$RESPALDO.tmp"
       done
     fi
+    esquema=""
+    while read -r linea; do
+      if [ -z "$esquema" ]; then esquema="$linea"; continue; fi
+      clave="${linea%%:*}"
+      gsettings range "$esquema" "$clave" >/dev/null 2>&1 || continue
+      echo "gs $esquema@$clave $(gsettings get "$esquema" "$clave")" >> "$RESPALDO.tmp"
+    done < <(command -v gsettings >/dev/null && ajustes_gsettings)
     mv "$RESPALDO.tmp" "$RESPALDO"
+    esquema=""
+    while read -r linea; do
+      if [ -z "$esquema" ]; then esquema="$linea"; continue; fi
+      gsettings range "$esquema" "${linea%%:*}" >/dev/null 2>&1 || continue
+      gsettings set "$esquema" "${linea%%:*}" "${linea#*:}"
+    done < <(command -v gsettings >/dev/null && ajustes_gsettings)
     if es_kde; then
       for p in "${KDE_PERFILES[@]}"; do
         kwriteconfig6 --file powerdevilrc --group "$p" --group SuspendAndShutdown --key LidAction 64
@@ -138,6 +161,8 @@ case "${1:-estado}" in
           else
             kwriteconfig6 --file powerdevilrc --group "$clave" --group SuspendAndShutdown --key LidAction --delete
           fi ;;
+        gs)
+          gsettings set "${clave%@*}" "${clave#*@}" "$valor" || true ;;
         xfce)
           if [ -n "${valor:-}" ]; then
             xfconf-query -c xfce4-power-manager -p "/xfce4-power-manager/$clave" -n -t uint -s "$valor"
