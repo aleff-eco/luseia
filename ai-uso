@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+import json, os, re, shlex, sys, time, urllib.error, urllib.request
+from datetime import datetime
+
+HOME = os.path.expanduser("~")
+CACHE = os.path.join(HOME, ".cache", "ai-uso.json")
+
+
+def iso(t):
+    t = re.sub(r"Z$", "+00:00", t)
+    t = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], t)
+    return datetime.fromisoformat(t).timestamp()
+
+
+def get(url, headers):
+    req = urllib.request.Request(url, headers={"User-Agent": "ai-uso/1", **headers})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+
+
+def claude():
+    o = json.load(open(os.path.join(HOME, ".claude", ".credentials.json")))["claudeAiOauth"]
+    d = get("https://api.anthropic.com/api/oauth/usage",
+            {"Authorization": f"Bearer {o['accessToken']}", "anthropic-beta": "oauth-2025-04-20"})
+    s, w = d.get("five_hour") or {}, d.get("seven_day") or {}
+    return {"sesion": s.get("utilization"), "semana": w.get("utilization"),
+            "reinicio": iso(s["resets_at"]) if s.get("resets_at") else None,
+            "reinicio_semana": iso(w["resets_at"]) if w.get("resets_at") else None}
+
+
+def codex():
+    t = json.load(open(os.path.join(HOME, ".codex", "auth.json")))["tokens"]
+    h = {"Authorization": f"Bearer {t['access_token']}"}
+    if t.get("account_id"):
+        h["ChatGPT-Account-Id"] = t["account_id"]
+    rl = get("https://chatgpt.com/backend-api/wham/usage", h).get("rate_limit") or {}
+    s, w = rl.get("primary_window") or {}, rl.get("secondary_window") or {}
+    return {"sesion": s.get("used_percent"), "semana": w.get("used_percent"),
+            "reinicio": s.get("reset_at") or s.get("resets_at"),
+            "reinicio_semana": w.get("reset_at") or w.get("resets_at")}
+
+
+def main():
+    try:
+        prev = json.load(open(CACHE))
+    except (OSError, ValueError):
+        prev = {}
+    datos = {}
+    ahora = time.time()
+    for nombre, fn in (("Claude", claude), ("Codex", codex)):
+        anterior = prev.get(nombre, {})
+        fresco = not anterior.get("viejo") and ahora - anterior.get("actualizado", 0) < 60
+        if anterior.get("reintentar", 0) > ahora or (fresco and "--forzar" not in sys.argv):
+            datos[nombre] = anterior
+            continue
+        try:
+            datos[nombre] = {**fn(), "actualizado": ahora}
+        except Exception as e:
+            espera = 120
+            if isinstance(e, urllib.error.HTTPError) and (e.headers.get("retry-after") or "").isdigit():
+                espera = max(60, int(e.headers["retry-after"]))
+            datos[nombre] = {**anterior, "viejo": True, "reintentar": ahora + espera}
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    json.dump(datos, open(CACHE, "w"))
+
+    if "--json" in sys.argv:
+        print(json.dumps(datos))
+        return
+    texto, lineas = resumen(datos), detalle(datos)
+    if "--waybar" in sys.argv:
+        sesiones = [d["sesion"] for d in datos.values() if d.get("sesion") is not None]
+        clases = []
+        if any(p >= 80 for p in sesiones):
+            clases.append("alto")
+        if any(d.get("viejo") for d in datos.values()):
+            clases.append("viejo")
+        print(json.dumps({"text": texto, "tooltip": "\n".join(lineas), "class": clases,
+                          "percentage": round(max(sesiones)) if sesiones else 0}))
+        return
+    if "--genmon" in sys.argv:
+        cmd = shlex.quote(os.path.abspath(sys.argv[0])) + " --genmon"
+        tool = "\n".join(lineas)
+        print(f"<txt>{texto}</txt><tool>{tool}</tool><txtclick>{cmd}</txtclick>")
+        return
+    print(texto)
+    if "-v" in sys.argv:
+        print("\n".join(lineas))
+
+
+def resumen(datos):
+    partes = []
+    for nombre, d in datos.items():
+        p = d.get("sesion")
+        partes.append(f"{nombre} {round(p)}%" if p is not None else f"{nombre} –")
+    return " · ".join(partes)
+
+
+def detalle(datos):
+    lineas = []
+    for nombre, d in datos.items():
+        r = d.get("reinicio")
+        hora = time.strftime("%H:%M", time.localtime(r)) if r else "?"
+        sem = d.get("semana")
+        lineas.append(f"{nombre}: sesión {d.get('sesion')}% (reinicia {hora}) · semana {sem}%"
+                      + (" · sin conexión, dato anterior" if d.get("viejo") else ""))
+    return lineas
+
+
+main()

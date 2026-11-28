@@ -1,0 +1,170 @@
+.ai-uso-panel {
+    spacing: 8px;
+}
+
+.ai-uso-panel-service,
+.ai-uso-number {
+    spacing: 3px;
+}
+
+.ai-uso-panel-value,
+.ai-uso-menu-percent,
+.ai-uso-limit-value,
+.ai-uso-limit-reset {
+    font-feature-settings: "tnum";
+}
+
+.ai-uso-panel-value {
+    font-size: 0.85em;
+}
+
+.ai-uso-menu {
+    width: 17em;
+}
+
+.ai-uso-static-item {
+    padding: 0;
+    background-color: transparent;
+}
+
+.ai-uso-static-item:hover,
+.ai-uso-static-item:focus,
+.ai-uso-static-item:active {
+    background-color: transparent;
+}
+
+.ai-uso-header-item {
+    padding: 12px 16px 8px;
+}
+
+.ai-uso-header,
+.ai-uso-footer {
+    spacing: 12px;
+}
+
+.ai-uso-title,
+.ai-uso-service-name {
+    font-weight: 600;
+}
+
+.ai-uso-title {
+    font-size: 1.08em;
+}
+
+.ai-uso-icon-button {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 99px;
+    background-color: transparent;
+}
+
+.ai-uso-icon-button:hover,
+.ai-uso-icon-button:focus {
+    background-color: rgba(127, 127, 127, 0.16);
+}
+
+.ai-uso-icon-button:active {
+    background-color: rgba(127, 127, 127, 0.24);
+}
+
+.ai-uso-service-item {
+    padding: 8px 16px;
+}
+
+.ai-uso-service-content {
+    spacing: 12px;
+}
+
+.ai-uso-service-top {
+    spacing: 12px;
+}
+
+.ai-uso-identity {
+    spacing: 0;
+}
+
+.ai-uso-status,
+.ai-uso-limit-value,
+.ai-uso-limit-reset,
+.ai-uso-segment-button {
+    font-size: 0.82em;
+}
+
+.ai-uso-menu-percent {
+    font-size: 1.6em;
+    font-weight: 500;
+}
+
+.ai-uso-limit {
+    spacing: 5px;
+}
+
+.ai-uso-bar {
+    height: 4px;
+}
+
+.ai-uso-bar-fill {
+    height: 4px;
+    border-radius: 99px;
+}
+
+.ai-uso-footer-item {
+    padding: 12px 16px 16px;
+}
+
+.ai-uso-segmented-buttons {
+    padding: 2px;
+}
+
+.ai-uso-segment-button {
+    min-width: 3.65em;
+    height: 24px;
+    padding: 0 5px;
+    border-radius: 99px;
+}
+
+.ai-uso-segment-button-inactive {
+    font-weight: 400;
+    background-color: transparent;
+}
+
+.ai-uso-segment-button-active {
+    font-weight: 600;
+    background-color: rgba(127, 127, 127, 0.18);
+}
+
+.ai-uso-segment-button:hover,
+.ai-uso-segment-button:focus {
+    background-color: rgba(127, 127, 127, 0.2);
+}
+
+.ai-uso-segment-button:active {
+    background-color: rgba(127, 127, 127, 0.28);
+}
+
+.ai-uso-accent {
+    color: #3584e4;
+    color: -st-accent-color;
+}
+
+.ai-uso-warning {
+    color: #ff9d00;
+}
+
+.ai-uso-critical {
+    color: #ed333b;
+}
+
+.ai-uso-bar-fill.ai-uso-accent {
+    background-color: #3584e4;
+    background-color: -st-accent-color;
+}
+
+.ai-uso-bar-fill.ai-uso-warning {
+    background-color: #ff9d00;
+}
+
+.ai-uso-bar-fill.ai-uso-critical {
+    background-color: #ed333b;
+}
