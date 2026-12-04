@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+      - run: cargo test -p luse-core
+        working-directory: windows
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: windows/app
+          tauriScript: npx --yes @tauri-apps/cli@^2
+          tagName: ${{ github.ref_name }}
+          releaseName: LUSE ${{ github.ref_name }}
+          releaseBody: Instalador para Windows 10 y 11. En Linux, instala desde el repositorio con install.sh.
+          releaseDraft: true
