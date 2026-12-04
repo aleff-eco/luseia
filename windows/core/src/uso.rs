@@ -76,15 +76,23 @@ pub fn segundos(v: &Value) -> Option<f64> {
 }
 
 fn get(url: &str, cabeceras: &[(&str, String)]) -> Result<Value, Fallo> {
-    let mut req = ureq::get(url).timeout(Duration::from_secs(10)).set("User-Agent", "ai-uso/1");
+    let agente: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut req = agente.get(url).header("User-Agent", "ai-uso/1");
     for (k, v) in cabeceras {
-        req = req.set(k, v);
+        req = req.header(*k, v.as_str());
     }
-    match req.call() {
-        Ok(r) => serde_json::from_reader(r.into_reader()).map_err(|_| Fallo::Otro),
-        Err(ureq::Error::Status(codigo, r)) => Err(Fallo::Http(codigo, r.header("retry-after").map(String::from))),
-        Err(_) => Err(Fallo::Otro),
+    let mut r = req.call().map_err(|_| Fallo::Otro)?;
+    let codigo = r.status().as_u16();
+    if codigo >= 400 {
+        let espera = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
+        return Err(Fallo::Http(codigo, espera));
     }
+    let texto = r.body_mut().read_to_string().map_err(|_| Fallo::Otro)?;
+    serde_json::from_str(&texto).map_err(|_| Fallo::Otro)
 }
 
 fn claude() -> Result<Datos, Fallo> {
