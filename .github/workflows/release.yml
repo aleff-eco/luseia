@@ -10,21 +10,28 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    strategy:
+      matrix:
+        target: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: windows
       - run: cargo test -p luse-core
         working-directory: windows
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: windows/app
-          tauriScript: npx --yes @tauri-apps/cli@^2
+          tauriScript: npx --yes @tauri-apps/cli@2.13.0
           tagName: ${{ github.ref_name }}
           releaseName: LUSE ${{ github.ref_name }}
           releaseBody: Instalador para Windows 10 y 11. En Linux, instala desde el repositorio con install.sh.
           releaseDraft: true
+          args: --target ${{ matrix.target }}

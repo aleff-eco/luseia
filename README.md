@@ -26,6 +26,7 @@
 - **Close & Go**: cierra la tapa sin que la laptop se suspenda.
 - **Recursos**: CPU, RAM y GPU del sistema y de LUSE; cada métrica se activa o desactiva por separado.
 - **Configuración en el propio panel** con el botón de engranaje, y un botón **Restablecer** por si algo falla.
+- **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión, el panel muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
 - Dos diseños (número o círculo con el logo) y porcentaje usado o libre.
 - Ligero: sin dependencias externas de Python, con caché y respeto de los límites de consulta.
 - En español o inglés según el idioma del sistema.
@@ -55,13 +56,13 @@ git clone https://github.com/aleff-eco/luseia.git && bash luseia/install.sh
 - **KDE Plasma**: clic derecho en el panel → «Añadir widgets» → «LUSE».
 - **GNOME**: cierra sesión y vuelve a entrar. Si no aparece, ejecuta `gnome-extensions enable ai-uso@aleffeco`.
 
-Requisitos: Python 3.8 o posterior, systemd (para Close & Go y el auto-inicio) y sesión iniciada en `claude`, en `codex` o en ambos. Solo se muestra la IA con sesión iniciada.
+Requisitos: Python 3.8 o posterior (probado en el CI con 3.8 y la última versión), systemd para Close & Go y el auto-inicio (sin systemd el panel lo indica y el resto funciona), y la CLI de `claude`, de `codex` o de ambas. Si una no tiene sesión, el panel ofrece el botón **Iniciar sesión**, que abre `claude auth login` o `codex login` en una terminal.
 
 Para actualizar, ejecuta `git pull` en el repositorio y vuelve a lanzar `bash install.sh`.
 
 ### Windows
 
-Descarga `LUSE_x.y.z_x64-setup.exe` de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con un anillo por cada IA con sesión iniciada, arranca con Windows y conecta la statusline de Claude Code.
+Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con un anillo por cada IA con sesión iniciada, arranca con Windows y conecta la statusline de Claude Code.
 
 ## Auto-inicio
 
@@ -166,6 +167,8 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 - Auto-inicio de cuotas para Claude y Codex, con horario y días.
 - Versión para Windows 10 y 11 (beta).
 - Configuración en el panel, recursos CPU, RAM y GPU, y botón Restablecer.
+- Botón de inicio de sesión para Claude y Codex.
+- Instalador de Windows para x64 y ARM64.
 - Nuevo nombre: LUSE.
 
 ## Créditos y licencia
