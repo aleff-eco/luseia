@@ -1,0 +1,236 @@
+use crate::rutas;
+use chrono::DateTime;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+const INTERVALO: f64 = 300.0;
+const INTERVALO_FORZADO: f64 = 60.0;
+const LOCAL_VIGENTE: f64 = 600.0;
+const VIEJO: f64 = 900.0;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Datos {
+    pub sesion: Option<f64>,
+    pub semana: Option<f64>,
+    pub reinicio: Option<f64>,
+    pub reinicio_semana: Option<f64>,
+    pub actualizado: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallo: Option<f64>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fallos: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reintentar: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codigo: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuente: Option<String>,
+    pub viejo: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+pub enum Fallo {
+    Http(u16, Option<String>),
+    Otro,
+}
+
+fn token(nombre: &str) -> Option<Value> {
+    let (ruta, claves): (_, &[&str]) = match nombre {
+        "Claude" => (rutas::claude_auth(), &["claudeAiOauth"]),
+        _ => (rutas::codex_auth(), &["tokens"]),
+    };
+    let mut v = rutas::leer(&ruta)?;
+    for c in claves {
+        v = v.get(c)?.clone();
+    }
+    Some(v)
+}
+
+pub fn sesion_iniciada(nombre: &str) -> bool {
+    let clave = if nombre == "Claude" { "accessToken" } else { "access_token" };
+    token(nombre)
+        .and_then(|t| t.get(clave).and_then(Value::as_str).map(|s| !s.is_empty()))
+        .unwrap_or(false)
+}
+
+fn auth(nombre: &str) -> std::path::PathBuf {
+    if nombre == "Claude" { rutas::claude_auth() } else { rutas::codex_auth() }
+}
+
+pub fn iso(t: &str) -> Option<f64> {
+    DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp_micros() as f64 / 1e6)
+}
+
+pub fn segundos(v: &Value) -> Option<f64> {
+    match v {
+        Value::String(s) => iso(s),
+        Value::Number(n) => n.as_f64().map(|t| if t > 1e11 { t / 1000.0 } else { t }),
+        _ => None,
+    }
+}
+
+fn get(url: &str, cabeceras: &[(&str, String)]) -> Result<Value, Fallo> {
+    let mut req = ureq::get(url).timeout(Duration::from_secs(10)).set("User-Agent", "ai-uso/1");
+    for (k, v) in cabeceras {
+        req = req.set(k, v);
+    }
+    match req.call() {
+        Ok(r) => serde_json::from_reader(r.into_reader()).map_err(|_| Fallo::Otro),
+        Err(ureq::Error::Status(codigo, r)) => Err(Fallo::Http(codigo, r.header("retry-after").map(String::from))),
+        Err(_) => Err(Fallo::Otro),
+    }
+}
+
+fn claude() -> Result<Datos, Fallo> {
+    let t = token("Claude").ok_or(Fallo::Otro)?;
+    let acceso = t.get("accessToken").and_then(Value::as_str).ok_or(Fallo::Otro)?;
+    let d = get(
+        "https://api.anthropic.com/api/oauth/usage",
+        &[("Authorization", format!("Bearer {acceso}")), ("anthropic-beta", "oauth-2025-04-20".into())],
+    )?;
+    let (s, w) = (&d["five_hour"], &d["seven_day"]);
+    Ok(Datos {
+        sesion: s["utilization"].as_f64(),
+        semana: w["utilization"].as_f64(),
+        reinicio: s["resets_at"].as_str().and_then(iso),
+        reinicio_semana: w["resets_at"].as_str().and_then(iso),
+        ..Default::default()
+    })
+}
+
+fn codex() -> Result<Datos, Fallo> {
+    let t = token("Codex").ok_or(Fallo::Otro)?;
+    let acceso = t.get("access_token").and_then(Value::as_str).ok_or(Fallo::Otro)?;
+    let mut cabeceras = vec![("Authorization", format!("Bearer {acceso}"))];
+    if let Some(cuenta) = t.get("account_id").and_then(Value::as_str) {
+        cabeceras.push(("ChatGPT-Account-Id", cuenta.to_string()));
+    }
+    let d = get("https://chatgpt.com/backend-api/wham/usage", &cabeceras)?;
+    let (s, w) = (&d["rate_limit"]["primary_window"], &d["rate_limit"]["secondary_window"]);
+    let reinicio = |x: &Value| segundos(&x["reset_at"]).or_else(|| segundos(&x["resets_at"]));
+    Ok(Datos {
+        sesion: s["used_percent"].as_f64(),
+        semana: w["used_percent"].as_f64(),
+        reinicio: reinicio(s),
+        reinicio_semana: reinicio(w),
+        ..Default::default()
+    })
+}
+
+pub fn espera(fallo: &Fallo, fallos: u32) -> f64 {
+    if let Fallo::Http(_, Some(ra)) = fallo {
+        let ra = ra.trim();
+        if let Ok(n) = ra.parse::<u64>() {
+            return (n as f64).clamp(60.0, 86400.0);
+        }
+        if let Ok(fecha) = DateTime::parse_from_rfc2822(ra) {
+            return (fecha.timestamp() as f64 - rutas::ahora()).clamp(60.0, 86400.0);
+        }
+    }
+    (120.0 * 2f64.powi(fallos as i32)).min(3600.0)
+}
+
+fn vencidas(mut d: Datos, ahora: f64) -> Datos {
+    if d.reinicio.is_some_and(|r| r <= ahora) {
+        d.sesion = Some(0.0);
+        d.reinicio = None;
+    }
+    if d.reinicio_semana.is_some_and(|r| r <= ahora) {
+        d.semana = Some(0.0);
+        d.reinicio_semana = None;
+    }
+    d
+}
+
+pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
+    let candado = if red { rutas::intentar_candado("uso.lock") } else { None };
+    let red = red && candado.is_some();
+    let prev: BTreeMap<String, Datos> = rutas::leer_como(&rutas::uso());
+    let local: Option<Datos> = rutas::leer(&rutas::local()).and_then(|v| serde_json::from_value(v).ok());
+    let ahora = rutas::ahora();
+    let mut datos = BTreeMap::new();
+    for nombre in ["Claude", "Codex"] {
+        let local = local.as_ref().filter(|_| nombre == "Claude");
+        if !sesion_iniciada(nombre) && local.is_none() {
+            continue;
+        }
+        let anterior = prev.get(nombre).cloned().unwrap_or_default();
+        if let Some(l) = local {
+            let actualizado = l.actualizado.unwrap_or(0.0);
+            if ahora - actualizado < LOCAL_VIGENTE && actualizado >= anterior.actualizado.unwrap_or(0.0) {
+                datos.insert(nombre.to_string(), Datos { fuente: Some("claude-code".into()), ..l.clone() });
+                continue;
+            }
+        }
+        let reautenticado = matches!(anterior.codigo, Some(401 | 403))
+            && rutas::modificado(&auth(nombre)) > anterior.fallo.unwrap_or(0.0);
+        let esperando = anterior.reintentar.unwrap_or(0.0) > ahora && !reautenticado;
+        let ultimo = anterior.actualizado.unwrap_or(0.0).max(anterior.fallo.unwrap_or(0.0));
+        let reciente = ahora - ultimo < if forzar { INTERVALO_FORZADO } else { INTERVALO };
+        if !red || esperando || (reciente && !reautenticado) {
+            datos.insert(nombre.to_string(), anterior);
+            continue;
+        }
+        let resultado = if nombre == "Claude" { claude() } else { codex() };
+        let nuevo = match resultado {
+            Ok(d) => Datos { actualizado: Some(ahora), ..d },
+            Err(fallo) => Datos {
+                fallo: Some(ahora),
+                fallos: anterior.fallos + 1,
+                reintentar: Some(ahora + espera(&fallo, anterior.fallos)),
+                codigo: match fallo {
+                    Fallo::Http(c, _) => Some(c),
+                    Fallo::Otro => None,
+                },
+                ..anterior
+            },
+        };
+        datos.insert(nombre.to_string(), nuevo);
+    }
+    if red {
+        let _ = rutas::guardar(&rutas::uso(), &datos);
+    }
+    datos
+        .into_iter()
+        .map(|(n, d)| {
+            let viejo = ahora - d.actualizado.unwrap_or(0.0) > VIEJO;
+            (n, Datos { viejo, ..vencidas(d, ahora) })
+        })
+        .collect()
+}
+
+pub fn recibir(rl: &Value, visto: Option<f64>) {
+    if rl.get("five_hour").is_none() && rl.get("seven_day").is_none() {
+        return;
+    }
+    let visto = visto.unwrap_or_else(rutas::ahora).min(rutas::ahora());
+    let _candado = rutas::candado("claude-code.lock");
+    let d: Datos = rutas::leer_como(&rutas::local());
+    let mut nuevo = d.clone();
+    for (clave, ventana) in [("sesion", "five_hour"), ("semana", "seven_day")] {
+        let Some(w) = rl.get(ventana) else { continue };
+        let Some(uso) = w["used_percentage"].as_f64() else { continue };
+        let reinicio = segundos(&w["resets_at"]);
+        let previo = if clave == "sesion" { d.reinicio } else { d.reinicio_semana };
+        if visto < d.actualizado.unwrap_or(0.0) && reinicio.unwrap_or(0.0) <= previo.unwrap_or(0.0) {
+            continue;
+        }
+        if clave == "sesion" {
+            nuevo.sesion = Some(uso);
+            nuevo.reinicio = reinicio;
+        } else {
+            nuevo.semana = Some(uso);
+            nuevo.reinicio_semana = reinicio;
+        }
+        nuevo.actualizado = Some(visto.max(d.actualizado.unwrap_or(0.0)));
+    }
+    if nuevo != d {
+        let _ = rutas::guardar(&rutas::local(), &nuevo);
+    }
+}

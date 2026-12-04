@@ -1,0 +1,228 @@
+use crate::renovar::Config;
+use crate::{rutas, uso};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::io::{self, Read};
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Resultado {
+    pub ok: bool,
+    pub reinicio: Option<f64>,
+    pub tokens: Option<u64>,
+    pub error: Option<String>,
+}
+
+fn candidatos(nombre: &str) -> Vec<String> {
+    let base = if nombre == "Claude" { "claude" } else { "codex" };
+    if cfg!(windows) {
+        vec![format!("{base}.exe"), format!("{base}.cmd")]
+    } else {
+        vec![base.to_string()]
+    }
+}
+
+fn carpetas() -> Vec<PathBuf> {
+    let home = rutas::home();
+    let mut v: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    v.extend([".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"].map(|p| home.join(p)));
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        v.push(PathBuf::from(appdata).join("npm"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        v.push(PathBuf::from(local).join("Programs").join("claude"));
+    }
+    if !cfg!(windows) {
+        v.extend(["/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    }
+    v
+}
+
+const CODEX_SIN: [&str; 21] = [
+    "apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "multi_agent", "plugins",
+    "shell_tool", "unified_exec", "view_image", "goals", "hooks", "skill_search", "tool_suggest", "in_app_browser",
+    "mentions_v2", "sleep_tool", "collaboration_modes", "guardian_approval", "remote_plugin", "realtime_conversation",
+];
+
+#[cfg(windows)]
+pub fn iniciar_sesion(nombre: &str, cfg: &Config) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let ruta = binario(nombre, cfg).ok_or("cli")?;
+    let args = if nombre == "Claude" { "auth login" } else { "login" };
+    let ruta = ruta.to_string_lossy().replace('\'', "''");
+    Command::new("cmd")
+        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -Command \"& '{ruta}' {args}\""))
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn iniciar_sesion(_nombre: &str, _cfg: &Config) -> Result<(), String> {
+    Err("en Linux el inicio de sesión lo abre ai-uso".into())
+}
+
+pub const INSTALAR: [(&str, &str); 2] = [
+    ("Claude", "https://docs.anthropic.com/en/docs/claude-code/setup"),
+    ("Codex", "https://github.com/openai/codex"),
+];
+
+pub fn binario(nombre: &str, cfg: &Config) -> Option<PathBuf> {
+    if let Some(ruta) = cfg.rutas.get(nombre).map(PathBuf::from).filter(|r| r.is_file()) {
+        return Some(ruta);
+    }
+    let nombres = candidatos(nombre);
+    carpetas().into_iter().flat_map(|c| nombres.iter().map(move |n| c.join(n))).find(|r| r.is_file())
+}
+
+fn eventos(salida: &str) -> impl Iterator<Item = Value> + '_ {
+    salida.lines().filter_map(|l| serde_json::from_str(l).ok())
+}
+
+pub fn resultado_claude(salida: &str, exito: bool) -> (Resultado, Option<Value>) {
+    let mut res = Resultado::default();
+    let mut limites = None;
+    for ev in eventos(salida) {
+        match ev["type"].as_str() {
+            Some("rate_limit_event") => {
+                let v = &ev["rate_limit_info"]["unifiedWindows"];
+                let (s, w) = (&v["five_hour"], &v["seven_day"]);
+                res.reinicio = s["resetsAt"].as_f64().or(res.reinicio);
+                let mut rl = json!({});
+                for (clave, x) in [("five_hour", s), ("seven_day", w)] {
+                    if let Some(u) = x["utilization"].as_f64() {
+                        rl[clave] = json!({"used_percentage": (u * 1000.0).round() / 10.0, "resets_at": x["resetsAt"]});
+                    }
+                }
+                limites = Some(rl);
+            }
+            Some("result") => {
+                let u = &ev["usage"];
+                res.ok = exito && !ev["is_error"].as_bool().unwrap_or(false);
+                res.tokens = Some(
+                    ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+                        .iter()
+                        .filter_map(|k| u[*k].as_u64())
+                        .sum(),
+                );
+                if !res.ok {
+                    let texto = ev["result"].as_str().or(ev["subtype"].as_str()).unwrap_or("error");
+                    res.error = Some(texto.chars().take(200).collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    (res, limites)
+}
+
+pub fn resultado_codex(salida: &str, exito: bool) -> Resultado {
+    let mut res = Resultado { ok: exito, ..Default::default() };
+    for ev in eventos(salida) {
+        match ev["type"].as_str() {
+            Some("turn.completed") => {
+                let u = &ev["usage"];
+                res.tokens = Some(u["input_tokens"].as_u64().unwrap_or(0) + u["output_tokens"].as_u64().unwrap_or(0));
+            }
+            Some(tipo @ ("turn.failed" | "error")) => {
+                res.ok = false;
+                let texto = ev["error"]["message"].as_str().or(ev["message"].as_str()).unwrap_or(tipo);
+                res.error = Some(texto.chars().take(200).collect());
+            }
+            _ => {}
+        }
+    }
+    res
+}
+
+fn ejecutar(mut cmd: Command, limite: Duration) -> io::Result<Output> {
+    let mut hijo = cmd.spawn()?;
+    let lector = |flujo: Option<Box<dyn Read + Send>>| {
+        thread::spawn(move || {
+            let mut datos = Vec::new();
+            if let Some(mut f) = flujo {
+                let _ = f.read_to_end(&mut datos);
+            }
+            datos
+        })
+    };
+    let salida = lector(hijo.stdout.take().map(|f| Box::new(f) as Box<dyn Read + Send>));
+    let errores = lector(hijo.stderr.take().map(|f| Box::new(f) as Box<dyn Read + Send>));
+    let inicio = Instant::now();
+    let status = loop {
+        if let Some(status) = hijo.try_wait()? {
+            break status;
+        }
+        if inicio.elapsed() > limite {
+            let _ = hijo.kill();
+            let _ = hijo.wait();
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "tiempo agotado"));
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    Ok(Output {
+        status,
+        stdout: salida.join().unwrap_or_default(),
+        stderr: errores.join().unwrap_or_default(),
+    })
+}
+
+pub fn ping(nombre: &str, cfg: &Config) -> Resultado {
+    let Some(ruta) = binario(nombre, cfg) else {
+        return Resultado { error: Some(format!("{} no encontrado", candidatos(nombre)[0])), ..Default::default() };
+    };
+    let _ = std::fs::create_dir_all(rutas::ping());
+    let mut path = vec![ruta.parent().map(PathBuf::from).unwrap_or_default()];
+    path.extend(carpetas());
+    let mut cmd = Command::new(&ruta);
+    cmd.current_dir(rutas::ping())
+        .env("PATH", std::env::join_paths(path).unwrap_or_default())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if nombre == "Claude" {
+        cmd.env("MAX_THINKING_TOKENS", "0")
+            .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .args(["-p", "Di ok", "--model", "haiku", "--effort", "low", "--setting-sources", "project"])
+            .args(["--system-prompt", "Responde solo: ok", "--tools", "", "--strict-mcp-config"])
+            .args(["--disable-slash-commands", "--no-session-persistence", "--output-format", "stream-json", "--verbose"]);
+    } else {
+        let instrucciones = rutas::ping().join("instrucciones.md");
+        let _ = std::fs::write(&instrucciones, "Responde solo: ok\n");
+        cmd.args(["exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "-s", "read-only"])
+            .args(["-m", "gpt-6-luna", "-c", "model_reasoning_effort=low", "-c", "project_doc_max_bytes=0"])
+            .arg("-c")
+            .arg(format!("model_instructions_file={}", instrucciones.to_string_lossy().replace('\\', "/")))
+            .args(["-c", "web_search=disabled"])
+            .args(CODEX_SIN.iter().flat_map(|f| ["-c".to_string(), format!("features.{f}=false")]))
+            .args(["--json", "Di ok"]);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let salida = match ejecutar(cmd, Duration::from_secs(180)) {
+        Ok(s) => s,
+        Err(e) => return Resultado { error: Some(e.to_string()), ..Default::default() },
+    };
+    let texto = String::from_utf8_lossy(&salida.stdout);
+    let mut res = if nombre == "Claude" {
+        let (res, limites) = resultado_claude(&texto, salida.status.success());
+        if let Some(rl) = limites {
+            uso::recibir(&rl, None);
+        }
+        res
+    } else {
+        resultado_codex(&texto, salida.status.success())
+    };
+    if !res.ok && res.error.is_none() {
+        let err = String::from_utf8_lossy(&salida.stderr);
+        res.error = Some(err.trim().lines().last().unwrap_or("error").chars().take(200).collect());
+    }
+    res
+}

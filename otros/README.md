@@ -1,4 +1,4 @@
-# ai-uso en otros paneles
+# LUSE en otros paneles
 
 Instalaci√≥n: script en `~/.local/bin/ai-uso`, iconos en `~/.local/share/ai-uso/iconos/{claude,codex}-symbolic.svg`. Requiere Python 3.8+.
 
@@ -52,7 +52,7 @@ Asigna un atajo de teclado o un lanzador a `close-go toggle`. Para saber si est√
 type = custom/script
 exec = ~/.local/bin/ai-uso
 interval = 180
-click-left = notify-send "Uso IA" "$(~/.local/bin/ai-uso -v)"
+click-left = notify-send "LUSE" "$(~/.local/bin/ai-uso -v)"
 ```
 
 ## i3blocks

@@ -4,5 +4,8 @@
   <group name="General">
     <entry name="circulo" type="Bool"><default>false</default></entry>
     <entry name="libre" type="Bool"><default>false</default></entry>
+    <entry name="verCpu" type="Bool"><default>true</default></entry>
+    <entry name="verRam" type="Bool"><default>true</default></entry>
+    <entry name="verGpu" type="Bool"><default>true</default></entry>
   </group>
 </kcfg>

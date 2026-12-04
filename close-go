@@ -4,8 +4,9 @@ set -euo pipefail
 YO="$(readlink -f "$0")"
 UNIDAD=close-go
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
-RESPALDO="$CONFIG/luseia/tapa.bak"
-PERFIL="$CONFIG/luseia/perfil.bak"
+RESPALDO="$CONFIG/luse/tapa.bak"
+PERFIL="$CONFIG/luse/perfil.bak"
+PID="$CONFIG/luse/close-go.pid"
 BATERIA_MINIMA=10
 KDE_PERFILES=(AC Battery LowBattery)
 XFCE_CLAVES=(lid-action-on-ac lid-action-on-battery inactivity-on-ac inactivity-on-battery)
@@ -20,7 +21,11 @@ else
   NO_ACTIVA="Could not enable Close & Go"; POR_QUE="Keep working with the lid closed"; USO="Usage: close-go [on|off|toggle|status]"
 fi
 
-activo() { systemctl --user is-active -q "$UNIDAD"; }
+con_systemd() { command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; }
+activo() {
+  if con_systemd; then systemctl --user is-active -q "$UNIDAD"
+  else [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; fi
+}
 es_kde() { [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && command -v kwriteconfig6 >/dev/null; }
 ajustes_gsettings() {
   case "${XDG_CURRENT_DESKTOP:-}" in
@@ -72,20 +77,41 @@ bateria() {
 case "${1:-estado}" in
   on)
     activo && { echo activo; exit 0; }
-    systemctl --user reset-failed "$UNIDAD" 2>/dev/null || true
-    systemd-run --user -q --unit="$UNIDAD" --description="Close & Go" \
-      -E XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-}" -E XDG_CONFIG_HOME="$CONFIG" \
-      -p ExecStartPre="\"$YO\" preparar" -p ExecStopPost="\"$YO\" restaurar" \
-      "$YO" mantener
+    if con_systemd; then
+      systemctl --user reset-failed "$UNIDAD" 2>/dev/null || true
+      systemd-run --user -q --unit="$UNIDAD" --description="Close & Go" \
+        -E XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-}" -E XDG_CONFIG_HOME="$CONFIG" \
+        -p ExecStartPre="\"$YO\" preparar" -p ExecStopPost="\"$YO\" restaurar" \
+        "$YO" mantener
+    else
+      mkdir -p "${PID%/*}"
+      "$YO" preparar
+      if command -v setsid >/dev/null; then
+        setsid sh -c '"$1" mantener; "$1" restaurar' close-go "$YO" </dev/null >/dev/null 2>&1 &
+      else
+        sh -c '"$1" mantener; "$1" restaurar' close-go "$YO" </dev/null >/dev/null 2>&1 &
+      fi
+      echo $! > "$PID"
+    fi
     sleep 1
     if activo; then echo activo; else echo "$NO_ACTIVA" >&2; exit 1; fi ;;
   off)
-    if activo; then systemctl --user stop "$UNIDAD"; fi
+    if activo; then
+      if con_systemd; then systemctl --user stop "$UNIDAD"
+      else kill -- "-$(cat "$PID")" 2>/dev/null || kill "$(cat "$PID")" 2>/dev/null || true; fi
+    fi
+    rm -f "$PID"
     if [ -f "$RESPALDO" ] || [ -f "$PERFIL" ]; then "$YO" restaurar; fi
     echo inactivo ;;
   alternar|toggle)
     if activo; then "$YO" off; else "$YO" on; fi ;;
   estado|status)
+    if ! con_systemd; then
+      if activo; then echo activo; exit 0; fi
+      rm -f "$PID"
+      if [ -f "$RESPALDO" ] || [ -f "$PERFIL" ]; then "$YO" restaurar; fi
+      echo inactivo; exit 0
+    fi
     case "$(systemctl --user show -p ActiveState --value "$UNIDAD" 2>/dev/null || true)" in
       active) echo activo ;;
       activating|deactivating|reloading) echo inactivo ;;
@@ -137,7 +163,9 @@ case "${1:-estado}" in
     if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] && command -v gnome-session-inhibit >/dev/null; then
       envoltura=(gnome-session-inhibit --inhibit suspend --reason "Close & Go")
     fi
-    exec "${envoltura[@]}" systemd-inhibit --what=sleep:handle-lid-switch --mode=block \
+    inhibir="$(command -v systemd-inhibit || command -v elogind-inhibit || true)"
+    if [ -z "$inhibir" ]; then exec "${envoltura[@]}" "$YO" vigilar; fi
+    exec "${envoltura[@]}" "$inhibir" --what=sleep:handle-lid-switch --mode=block \
       --who="Close & Go" --why="$POR_QUE" "$YO" vigilar ;;
   vigilar)
     while sleep 5; do

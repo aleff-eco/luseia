@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import fcntl, json, os, re, shlex, subprocess, sys, time, urllib.error, urllib.request
-from datetime import datetime
+import fcntl, json, os, re, resource, shlex, shutil, subprocess, sys, time, urllib.error, urllib.request
+from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
 HOME = os.path.expanduser("~")
@@ -9,6 +9,25 @@ LOCAL = os.path.join(HOME, ".cache", "ai-uso-claude-code.json")
 INTERVALO, INTERVALO_FORZADO, LOCAL_VIGENTE, VIEJO = 300, 60, 600, 900
 CLAUDE_AUTH = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), ".credentials.json")
 CODEX_AUTH = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"), "auth.json")
+XDG_CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+RENOVAR = os.path.join(XDG_CONFIG, "luse", "renovar.json")
+ESTADO = os.path.join(HOME, ".cache", "ai-uso-renovar.json")
+RECURSOS = os.path.join(HOME, ".cache", "ai-uso-recursos.json")
+PING = os.path.join(HOME, ".cache", "luse", "ping")
+UNIDADES = os.path.join(XDG_CONFIG, "systemd", "user")
+DEMONIO = os.path.join(HOME, ".cache", "luse", "demonio.pid")
+AUTOSTART = os.path.join(XDG_CONFIG, "autostart", "luse-renovar.desktop")
+MARCA_CRON = "# luse-renovar"
+DIAS = "LMXJVSD"
+MARGEN, VENTANA, HISTORIAL = 60, 5 * 3600, 20
+BASE = {"activo": False, "cuentas": {"Claude": True, "Codex": False}, "desde": 6, "hasta": 24,
+        "dias": [0, 1, 2, 3, 4], "rutas": {}}
+CLI = {"Claude": "claude", "Codex": "codex"}
+CODEX_SIN = ("apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "multi_agent", "plugins",
+             "shell_tool", "unified_exec", "view_image", "goals", "hooks", "skill_search", "tool_suggest", "in_app_browser",
+             "mentions_v2", "sleep_tool", "collaboration_modes", "guardian_approval", "remote_plugin", "realtime_conversation")
+RUTAS_EXTRA = [os.path.join(HOME, p) for p in (".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin",
+                                               ".volta/bin")] + ["/usr/local/bin", "/usr/bin"]
 
 
 IDIOMA = next((os.environ[v] for v in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(v)), "")
@@ -136,10 +155,551 @@ def espera(e, fallos):
         return min(3600, 120 * 2 ** fallos)
 
 
+def permitido(t, cfg):
+    return t.weekday() in cfg["dias"] and cfg["desde"] <= t.hour < cfg["hasta"]
+
+
+def proximo_permitido(t, cfg):
+    if permitido(t, cfg):
+        return t
+    dia = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    for i in range(8):
+        inicio = dia + timedelta(days=i, hours=cfg["desde"])
+        if inicio >= t and permitido(inicio, cfg):
+            return inicio
+    return None
+
+
+def siguiente(ahora, cfg, reinicio=None, semana_hasta=None, reintentar=None):
+    margen = timedelta(seconds=MARGEN)
+    candidatos = [ahora] + [x + margen for x in (reinicio, semana_hasta) if x and x + margen > ahora]
+    if reintentar and reintentar > ahora:
+        candidatos.append(reintentar)
+    return proximo_permitido(max(candidatos), cfg)
+
+
+def vista(cfg, dia):
+    inicio = datetime(dia.year, dia.month, dia.day)
+    t, fin, ventanas = inicio + timedelta(hours=cfg["desde"]), inicio + timedelta(hours=cfg["hasta"]), []
+    while t < fin:
+        ventanas.append((t, t + timedelta(seconds=VENTANA)))
+        t += timedelta(seconds=VENTANA)
+    return ventanas
+
+
+def fecha(ts):
+    return datetime.fromtimestamp(ts) if ts else None
+
+
+def config():
+    cfg = {**BASE, **(leer(RENOVAR) or {})}
+    cfg["cuentas"] = {**BASE["cuentas"], **cfg["cuentas"]}
+    return cfg
+
+
+def validar(cambios, cfg):
+    cfg = {**cfg, "cuentas": dict(cfg["cuentas"])}
+    if isinstance(cambios.get("activo"), bool):
+        cfg["activo"] = cambios["activo"]
+    for nombre, v in (cambios.get("cuentas") or {}).items():
+        if nombre in CLI and isinstance(v, bool):
+            cfg["cuentas"][nombre] = v
+    desde, hasta = cambios.get("desde", cfg["desde"]), cambios.get("hasta", cfg["hasta"])
+    if isinstance(desde, int) and isinstance(hasta, int) and 0 <= desde < hasta <= 24:
+        cfg["desde"], cfg["hasta"] = desde, hasta
+    dias = cambios.get("dias")
+    if isinstance(dias, list) and all(isinstance(d, int) and 0 <= d <= 6 for d in dias):
+        cfg["dias"] = sorted(set(dias))
+    return cfg
+
+
+def binario(nombre, cfg):
+    ruta = (cfg.get("rutas") or {}).get(nombre)
+    if ruta and os.access(ruta, os.X_OK):
+        return ruta
+    return shutil.which(CLI[nombre], path=os.pathsep.join([os.environ.get("PATH", "")] + RUTAS_EXTRA))
+
+
+def sesion_iniciada(nombre):
+    if nombre == "Claude":
+        return bool(leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken"))
+    return bool(leer(CODEX_AUTH, "tokens", "access_token"))
+
+
+def eventos(salida):
+    for linea in salida.splitlines():
+        try:
+            yield json.loads(linea)
+        except ValueError:
+            continue
+
+
+def resultado_claude(r):
+    res = {"ok": False}
+    for ev in eventos(r.stdout):
+        if ev.get("type") == "rate_limit_event":
+            v = (ev.get("rate_limit_info") or {}).get("unifiedWindows") or {}
+            s, w = v.get("five_hour") or {}, v.get("seven_day") or {}
+            if s.get("resetsAt"):
+                res["reinicio"] = s["resetsAt"]
+            rl = {k: {"used_percentage": round(x["utilization"] * 100, 1), "resets_at": x.get("resetsAt")}
+                  for k, x in (("five_hour", s), ("seven_day", w)) if x.get("utilization") is not None}
+            try:
+                recibir(rl, None)
+            except Exception:
+                pass
+        elif ev.get("type") == "result":
+            u = ev.get("usage") or {}
+            res["ok"] = r.returncode == 0 and not ev.get("is_error")
+            res["tokens"] = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                                        "cache_read_input_tokens", "output_tokens"))
+            if not res["ok"]:
+                res["error"] = str(ev.get("result") or ev.get("subtype") or "error")[:200]
+    return res
+
+
+def resultado_codex(r):
+    res = {"ok": r.returncode == 0}
+    for ev in eventos(r.stdout):
+        tipo = ev.get("type")
+        if tipo == "turn.completed":
+            u = ev.get("usage") or {}
+            res["tokens"] = sum(u.get(k) or 0 for k in ("input_tokens", "output_tokens"))
+        elif tipo in ("turn.failed", "error"):
+            res["ok"] = False
+            res["error"] = str((ev.get("error") or {}).get("message") or ev.get("message") or tipo)[:200]
+    return res
+
+
+def ping(nombre, cfg):
+    ruta = binario(nombre, cfg)
+    if not ruta:
+        return {"ok": False, "error": f"{CLI[nombre]} no encontrado"}
+    os.makedirs(PING, exist_ok=True)
+    env = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(ruta), os.environ.get("PATH", "")] + RUTAS_EXTRA)}
+    if nombre == "Claude":
+        env.update(MAX_THINKING_TOKENS="0", CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+        cmd = [ruta, "-p", "Di ok", "--model", "haiku", "--effort", "low", "--setting-sources", "project",
+               "--system-prompt", "Responde solo: ok", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+               "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
+    else:
+        instrucciones = os.path.join(PING, "instrucciones.md")
+        with open(instrucciones, "w") as f:
+            f.write("Responde solo: ok\n")
+        cmd = [ruta, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "-s", "read-only",
+               "-m", "gpt-6-luna", "-c", "model_reasoning_effort=low", "-c", "project_doc_max_bytes=0",
+               "-c", f"model_instructions_file={instrucciones}", "-c", 'web_search="disabled"']
+        cmd += [a for f in CODEX_SIN for a in ("-c", f"features.{f}=false")] + ["--json", "Di ok"]
+    try:
+        r = subprocess.run(cmd, cwd=PING, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "error": type(e).__name__}
+    res = resultado_claude(r) if nombre == "Claude" else resultado_codex(r)
+    if not res["ok"] and not res.get("error"):
+        res["error"] = (r.stderr.strip().splitlines() or ["error"])[-1][:200]
+    return res
+
+
+def momento(cfg, d, e, ahora):
+    reinicio = max(filter(None, (d.get("reinicio"), e.get("ventana_hasta"))), default=None)
+    semana = d.get("reinicio_semana") if (d.get("semana") or 0) >= 100 else None
+    t = siguiente(fecha(ahora), cfg, fecha(reinicio), fecha(semana), fecha(e.get("reintentar")))
+    return t.timestamp() if t else None
+
+
+def anotar(estado, nombre, res, ahora):
+    e = estado.setdefault(nombre, {})
+    if res["ok"]:
+        e.update(ultimo=ahora, ventana_hasta=res.get("reinicio") or ahora + VENTANA, fallos=0, reintentar=None)
+    else:
+        e["fallos"] = e.get("fallos", 0) + 1
+        e["reintentar"] = ahora + min(1800, 60 * 2 ** (e["fallos"] - 1))
+    entrada = {"ts": round(ahora), "cuenta": nombre, **{k: res[k] for k in ("ok", "reinicio", "tokens", "error") if k in res}}
+    estado["historial"] = (estado.get("historial") or [])[-(HISTORIAL - 1):] + [entrada]
+
+
+def renovar():
+    cfg = config()
+    with open(ESTADO + ".lock", "a") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        estado = leer(ESTADO) or {}
+        datos = consultar(red=False)
+        proximos = []
+        for nombre in CLI:
+            if not (cfg["activo"] and cfg["cuentas"].get(nombre) and sesion_iniciada(nombre)):
+                continue
+            e = estado.setdefault(nombre, {})
+            t = momento(cfg, datos.get(nombre, {}), e, time.time())
+            if t is not None and t <= time.time():
+                anotar(estado, nombre, ping(nombre, cfg), time.time())
+                t = momento(cfg, datos.get(nombre, {}), e, time.time())
+            if t is not None:
+                proximos.append(t)
+        estado["proximo"] = min(proximos) if proximos else None
+        guardar(ESTADO, estado)
+    if con_systemd():
+        armar(estado["proximo"])
+    return estado["proximo"]
+
+
+def con_systemd():
+    if not shutil.which("systemctl"):
+        return False
+    r = systemctl("show-environment")
+    return bool(r) and r.returncode == 0
+
+
+def demonio():
+    os.makedirs(os.path.dirname(DEMONIO), exist_ok=True)
+    candado = open(DEMONIO + ".lock", "a")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    with open(DEMONIO, "w") as f:
+        f.write(str(os.getpid()))
+    while config()["activo"]:
+        proximo = renovar()
+        time.sleep(300 if proximo is None else min(300, max(5, proximo - time.time())))
+
+
+def cuando(ts):
+    es = IDIOMA.startswith("es")
+    dias = (datetime.fromtimestamp(ts).date() - datetime.now().date()).days
+    dia = ("hoy" if es else "today") if dias == 0 else ("mañana" if es else "tomorrow") if dias == 1 \
+        else datetime.fromtimestamp(ts).strftime("%a %d")
+    return f"{dia} {time.strftime('%H:%M', time.localtime(ts))}"
+
+
+def leer_dias(texto):
+    texto = texto.strip().upper()
+    if texto in ("TODOS", "ALL"):
+        return list(range(7))
+    indice = lambda x: int(x) if x.strip().isdigit() else DIAS.index(x.strip())
+    dias = set()
+    for parte in texto.split(","):
+        a, _, b = parte.partition("-")
+        dias.update(range(indice(a), indice(b or a) + 1))
+    if not dias or not all(0 <= d <= 6 for d in dias):
+        raise ValueError
+    return sorted(dias)
+
+
+def linger_apagado():
+    usuario = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    try:
+        r = subprocess.run(["loginctl", "show-user", usuario, "-p", "Linger", "--value"], capture_output=True,
+                           text=True, timeout=10)
+        return r.stdout.strip() == "no"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def auto_inicio(args):
+    es = IDIOMA.startswith("es")
+    valor = lambda op: args[args.index(op) + 1] if op in args and args.index(op) + 1 < len(args) else None
+    cambios = {}
+    if {"on", "activar"} & set(args):
+        cambios["activo"] = True
+    if {"off", "desactivar"} & set(args):
+        cambios["activo"] = False
+    try:
+        if valor("--desde") is not None:
+            cambios["desde"] = int(valor("--desde").split(":")[0])
+        if valor("--hasta") is not None:
+            h = valor("--hasta").lower()
+            cambios["hasta"] = 24 if h in ("todo", "all", "24") else int(h.split(":")[0])
+        if valor("--dias") is not None:
+            cambios["dias"] = leer_dias(valor("--dias"))
+        if valor("--cuentas") is not None:
+            elegidas = {c.strip().capitalize() for c in valor("--cuentas").split(",")}
+            cambios["cuentas"] = {n: n in elegidas for n in CLI}
+    except (ValueError, IndexError):
+        print("Uso: ai-uso auto-inicio [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
+              "[--cuentas claude,codex]" if es else "Usage: ai-uso auto-inicio [on|off] [--desde 6] "
+              "[--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]", file=sys.stderr)
+        return 2
+    e = renovar_config(json.dumps(cambios)) if cambios else renovar_estado()
+    for clave in ("desde", "hasta", "dias"):
+        if clave in cambios and cambios[clave] != e[clave]:
+            print(("Valor no aplicado: " if es else "Value not applied: ") + clave, file=sys.stderr)
+    if cambios.get("activo"):
+        time.sleep(2)
+        e = renovar_estado()
+    hasta = ("todo el día" if es else "all day") if e["hasta"] >= 24 else f"{e['hasta']:02d}:00"
+    lineas = [
+        f"Auto-inicio: {('activo' if es else 'on') if e['activo'] else ('inactivo' if es else 'off')}"
+        + (f" ({'systemd' if con_systemd() else ('proceso de usuario' if es else 'user process')})" if e["activo"] else ""),
+        f"{'Cuentas' if es else 'Accounts'}: {', '.join(n for n, v in e['cuentas'].items() if v) or '–'}",
+        f"{'Horario' if es else 'Schedule'}: {e['desde']:02d}:00 – {hasta} · {' '.join(DIAS[d] for d in e['dias']) or '–'}",
+        f"{'Ventanas' if es else 'Windows'}: " + " · ".join(
+            f"{time.strftime('%H:%M', time.localtime(a))}–{time.strftime('%H:%M', time.localtime(b))}" for a, b in e["vista"]),
+    ]
+    if e["activo"] and e.get("proximo"):
+        lineas.append(f"{'Próximo' if es else 'Next'}: {cuando(e['proximo'])}")
+    if e["historial"]:
+        u = e["historial"][-1]
+        lineas.append(f"{'Último' if es else 'Last'}: {'✓' if u['ok'] else '✗'} {u['cuenta']} {cuando(u['ts'])}"
+                      + (f" · {u['tokens']} tokens" if u.get("tokens") else "") + (f" · {u['error']}" if u.get("error") else ""))
+    print("\n".join(lineas))
+    if e["activo"] and con_systemd() and not os.environ.get("XDG_CURRENT_DESKTOP") and linger_apagado():
+        print("Para que funcione sin sesión abierta: loginctl enable-linger" if es
+              else "To keep it running without a login session: loginctl enable-linger")
+    return 0
+
+
+def detener_demonio():
+    try:
+        pid = int(open(DEMONIO).read())
+        if "--renovar-demonio" in open(f"/proc/{pid}/cmdline").read():
+            os.kill(pid, 15)
+    except (OSError, ValueError):
+        pass
+
+
+def cron(agregar):
+    if not shutil.which("crontab"):
+        return
+    try:
+        actual = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10).stdout
+        lineas = [l for l in actual.splitlines() if MARCA_CRON not in l]
+        if agregar:
+            lineas.append(f"@reboot {shlex.quote(os.path.abspath(sys.argv[0]))} --renovar-demonio {MARCA_CRON}")
+        nuevo = "".join(l + "\n" for l in lineas)
+        if nuevo != actual:
+            subprocess.run(["crontab", "-"], input=nuevo, text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def systemctl(*args):
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def armar(proximo):
+    nombre = f"luse-renovar-at-{int(proximo)}" if proximo else None
+    r = systemctl("list-units", "--plain", "--no-legend", "--all", "luse-renovar-at-*.timer")
+    activos = [l.split()[0] for l in (r.stdout.splitlines() if r else []) if l.strip()]
+    for unidad in activos:
+        if unidad != f"{nombre}.timer":
+            systemctl("stop", unidad)
+    if not nombre or f"{nombre}.timer" in activos:
+        return
+    cuando = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(max(proximo, time.time() + 5)))
+    try:
+        subprocess.run(["systemd-run", "--user", "-q", f"--unit={nombre}", f"--on-calendar={cuando}",
+                        "--timer-property=AccuracySec=1s", "--description=LUSE auto-inicio",
+                        os.path.abspath(sys.argv[0]), "--renovar"], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def unidades():
+    yo = os.path.abspath(sys.argv[0])
+    return {
+        "luse-renovar.service": f"[Unit]\nDescription=LUSE auto-inicio\n\n[Service]\nType=oneshot\nExecStart={yo} --renovar\n",
+        "luse-renovar.timer": "[Unit]\nDescription=LUSE auto-inicio (respaldo)\n\n[Timer]\nOnStartupSec=1min\n"
+                                "OnCalendar=hourly\nAccuracySec=1min\n\n[Install]\nWantedBy=timers.target\n",
+    }
+
+
+def activar(activo):
+    if not con_systemd():
+        detener_demonio()
+        cron(activo)
+        if not activo:
+            try:
+                os.remove(AUTOSTART)
+            except OSError:
+                pass
+            return
+        os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+        with open(AUTOSTART, "w") as f:
+            f.write(f'[Desktop Entry]\nType=Application\nName=LUSE auto-inicio\nExec="{os.path.abspath(sys.argv[0])}" '
+                    "--renovar-demonio\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n")
+        subprocess.Popen([os.path.abspath(sys.argv[0]), "--renovar-demonio"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return
+    if activo:
+        os.makedirs(UNIDADES, exist_ok=True)
+        for archivo, texto in unidades().items():
+            ruta = os.path.join(UNIDADES, archivo)
+            try:
+                actual = open(ruta).read()
+            except OSError:
+                actual = None
+            if actual != texto:
+                with open(ruta, "w") as f:
+                    f.write(texto)
+        systemctl("daemon-reload")
+        systemctl("enable", "--now", "luse-renovar.timer")
+        systemctl("start", "--no-block", "luse-renovar.service")
+    else:
+        systemctl("disable", "--now", "luse-renovar.timer")
+        armar(None)
+
+
+def renovar_estado():
+    cfg, estado = config(), leer(ESTADO) or {}
+    hoy = datetime.now()
+    dia = next((hoy + timedelta(days=i) for i in range(8)
+                if (hoy + timedelta(days=i)).weekday() in cfg["dias"]), hoy)
+    return {**{k: cfg[k] for k in ("activo", "cuentas", "desde", "hasta", "dias")},
+            "disponibles": [n for n in CLI if sesion_iniciada(n)],
+            "proximo": estado.get("proximo") if cfg["activo"] else None,
+            "vista": [[a.timestamp(), b.timestamp()] for a, b in vista(cfg, dia)],
+            "historial": (estado.get("historial") or [])[-10:]}
+
+
+def renovar_config(texto):
+    try:
+        cambios = json.loads(texto)
+    except ValueError:
+        cambios = {}
+    previo = config()
+    cfg = validar(cambios if isinstance(cambios, dict) else {}, previo)
+    cfg["rutas"] = {n: binario(n, previo) for n in CLI if binario(n, previo)}
+    guardar(RENOVAR, cfg)
+    if cfg != previo or cfg["activo"]:
+        activar(cfg["activo"])
+    return renovar_estado()
+
+
+LOGIN = {"Claude": ["auth", "login"], "Codex": ["login"]}
+TERMINALES = (("KDE", ["konsole", "-e"]), ("GNOME", ["kgx", "--"]), ("GNOME", ["gnome-terminal", "--"]),
+              ("GNOME", ["ptyxis", "--"]), ("XFCE", ["xfce4-terminal", "-x"]), ("MATE", ["mate-terminal", "-x"]),
+              ("", ["xdg-terminal-exec"]), ("", ["x-terminal-emulator", "-e"]), ("", ["konsole", "-e"]),
+              ("", ["gnome-terminal", "--"]), ("", ["kitty"]), ("", ["alacritty", "-e"]), ("", ["foot"]),
+              ("", ["wezterm", "start", "--"]), ("", ["xterm", "-e"]))
+
+
+def cuentas():
+    cfg = config()
+    return {n: {"sesion": sesion_iniciada(n), "cli": bool(binario(n, cfg))} for n in CLI}
+
+
+def iniciar_sesion(nombre):
+    ruta = binario(nombre, config()) if nombre in CLI else None
+    if not ruta:
+        return {"ok": False, "error": "cli"}
+    escritorio = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    for clave, terminal in TERMINALES:
+        if clave in escritorio and shutil.which(terminal[0]):
+            break
+    else:
+        return {"ok": False, "error": "terminal"}
+    espera = "Pulsa Enter para cerrar" if IDIOMA.startswith("es") else "Press Enter to close"
+    guion = " ".join(shlex.quote(a) for a in [ruta, *LOGIN[nombre]]) + f"; echo; printf '%s' {shlex.quote(espera)}; read _"
+    env = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(ruta), os.environ.get("PATH", "")] + RUTAS_EXTRA)}
+    subprocess.Popen([*terminal, "sh", "-c", guion], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True}
+
+
+def restablecer():
+    rutas = config().get("rutas") or {}
+    activar(False)
+    for archivo in unidades():
+        try:
+            os.remove(os.path.join(UNIDADES, archivo))
+        except OSError:
+            pass
+    systemctl("daemon-reload")
+    close_go = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "close-go")
+    if os.access(close_go, os.X_OK):
+        try:
+            subprocess.run([close_go, "off"], capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
+    for ruta in (RENOVAR, ESTADO, CACHE, LOCAL, RECURSOS):
+        try:
+            os.remove(ruta)
+        except OSError:
+            pass
+    shutil.rmtree(PING, ignore_errors=True)
+    guardar(RENOVAR, {**BASE, "rutas": rutas})
+    return renovar_estado()
+
+
+def pico_ram():
+    try:
+        for linea in open("/proc/self/status"):
+            if linea.startswith("VmHWM:"):
+                return int(linea.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def gpu_propia():
+    total = 0
+    try:
+        for fd in os.listdir("/proc/self/fdinfo"):
+            try:
+                for linea in open(f"/proc/self/fdinfo/{fd}"):
+                    if linea.startswith("drm-engine-") and linea.rstrip().endswith(" ns"):
+                        total += int(linea.split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+    except OSError:
+        pass
+    return total / 1e9
+
+
+def anotar_recursos():
+    u, ahora = resource.getrusage(resource.RUSAGE_SELF), time.time()
+    with open(RECURSOS + ".lock", "a") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        r = [x for x in (leer(RECURSOS) or []) if ahora - x[0] < 3600]
+        guardar(RECURSOS, r + [[round(ahora), round(u.ru_utime + u.ru_stime, 4), pico_ram(), gpu_propia()]])
+
+
+def recursos():
+    ahora = time.time()
+    r = [x for x in (leer(RECURSOS) or []) if ahora - x[0] < 3600]
+    return {"cpu": round(sum(x[1] for x in r) / 36, 3), "ram": max((x[2] for x in r), default=0) * 1024,
+            "gpu": round(sum(x[3] if len(x) > 3 else 0 for x in r) / 36, 3), "ejecuciones": len(r)}
+
+
 def main():
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    try:
+        ejecutar()
+    finally:
+        anotar_recursos()
+
+
+def ejecutar():
     if "--statusline" in sys.argv:
         return statusline()
+    if len(sys.argv) > 1 and sys.argv[1] in ("auto-inicio", "autoinicio"):
+        sys.exit(auto_inicio(sys.argv[2:]))
+    if "--renovar-demonio" in sys.argv:
+        return demonio()
+    if "--renovar" in sys.argv:
+        renovar()
+        return
+    if "--renovar-estado" in sys.argv:
+        return print(json.dumps(renovar_estado()))
+    if "--renovar-config" in sys.argv:
+        i = sys.argv.index("--renovar-config")
+        return print(json.dumps(renovar_config(sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}")))
+    if "--cuentas" in sys.argv:
+        return print(json.dumps(cuentas()))
+    if "--iniciar-sesion" in sys.argv:
+        i = sys.argv.index("--iniciar-sesion")
+        return print(json.dumps(iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")))
+    if "--restablecer" in sys.argv:
+        return print(json.dumps(restablecer()))
+    if "--recursos" in sys.argv:
+        return print(json.dumps(recursos()))
+    uso()
+
+
+def uso():
     with open(CACHE + ".lock", "a") as candado:
         try:
             fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -169,6 +729,10 @@ def main():
     print(texto)
     if "-v" in sys.argv:
         print("\n".join(lineas))
+        e = renovar_estado()
+        if e["activo"]:
+            print("Auto-inicio: " + (f"{'próximo' if IDIOMA.startswith('es') else 'next'} {cuando(e['proximo'])}"
+                                     if e.get("proximo") else "–"))
 
 
 def consultar(red=True):
@@ -227,4 +791,5 @@ def detalle(datos):
     return lineas
 
 
-main()
+if __name__ == "__main__":
+    main()

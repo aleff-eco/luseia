@@ -13,9 +13,17 @@ PlasmoidItem {
     property double ahora: Date.now() / 1000
     property bool cargando: false
     property bool closeGo: false
+    property bool ajustes: false
+    property var renovar: ({})
+    property var propio: ({})
+    property var cuentas: ({})
+    readonly property var sinSesion: Object.keys(cuentas).filter(n => !cuentas[n].sesion && servicios.indexOf(n) < 0)
+    readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
     readonly property bool circulo: Plasmoid.configuration.circulo
     readonly property bool libre: Plasmoid.configuration.libre
+    readonly property var metricas: [["cpu", "CPU", Plasmoid.configuration.verCpu], ["ram", "RAM", Plasmoid.configuration.verRam], ["gpu", "GPU", Plasmoid.configuration.verGpu]]
+    readonly property var visibles: metricas.filter(m => m[2]).map(m => m[0])
     readonly property string iconos: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/ai-uso/iconos/"
     readonly property color texto: Kirigami.Theme.textColor
     readonly property color pista: Qt.rgba(texto.r, texto.g, texto.b, 0.12)
@@ -49,6 +57,47 @@ PlasmoidItem {
         exe.connectSource("$HOME/.local/bin/ai-uso --json" + (forzar ? " --forzar" : "") + " --t" + Date.now())
         exe.connectSource("$HOME/.local/bin/close-go estado --t" + Date.now())
     }
+    function ai(args) {
+        exe.connectSource("$HOME/.local/bin/ai-uso " + args + " --t" + Date.now())
+    }
+    function cambiarRenovar(cambios) {
+        renovar = Object.assign({}, renovar, cambios)
+        ai("--renovar-config '" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'")
+        releer.restart()
+    }
+    function hora(h) { return (h % 24 < 10 ? "0" : "") + h % 24 + ":00" }
+    function horaDe(ts) { return new Date(ts * 1000).toLocaleTimeString(Qt.locale(), "HH:mm") }
+    function cuando(ts) {
+        if (!ts) return ""
+        const d = new Date(ts * 1000), hoy = new Date()
+        const dias = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(hoy).setHours(0, 0, 0, 0)) / 86400000)
+        const dia = dias === 0 ? t("hoy", "today") : dias === 1 ? t("mañana", "tomorrow")
+            : d.toLocaleDateString(Qt.locale(Qt.locale().uiLanguages[0] || ""), "ddd")
+        return dia + " " + horaDe(ts)
+    }
+    function bytes(b) {
+        if (b === null || b === undefined || isNaN(b)) return "–"
+        return b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : Math.round(b / 1048576) + " MB"
+    }
+    function memoria(usada, total) {
+        if ([usada, total].some(v => v === null || v === undefined || isNaN(v))) return "–"
+        return total >= 1073741824 ? (usada / 1073741824).toFixed(1) + "/" + (total / 1073741824).toFixed(1) + " GB" : bytes(usada) + " / " + bytes(total)
+    }
+    function porcentaje(v) {
+        if (v === null || v === undefined || isNaN(v)) return "–"
+        if (v === 0) return "0%"
+        return v > 0 && v < 0.01 ? "<0.01%" : (v < 10 ? v.toFixed(v < 1 ? 2 : 1) : Math.round(v)) + "%"
+    }
+    function restablecer() {
+        Plasmoid.configuration.libre = false
+        Plasmoid.configuration.circulo = false
+        Plasmoid.configuration.verCpu = true
+        Plasmoid.configuration.verRam = true
+        Plasmoid.configuration.verGpu = true
+        closeGo = false
+        propio = ({})
+        ai("--restablecer")
+    }
     function cambiarCloseGo(activar) {
         closeGo = activar
         exe.connectSource("$HOME/.local/bin/close-go " + (activar ? "on" : "off") + " --t" + Date.now())
@@ -57,7 +106,7 @@ PlasmoidItem {
     preferredRepresentation: compactRepresentation
     switchWidth: Kirigami.Units.gridUnit * 12
     switchHeight: Kirigami.Units.gridUnit * 12
-    toolTipMainText: t("Uso de IA", "AI usage") + (root.closeGo ? " · Close & Go" : "")
+    toolTipMainText: "LUSE" + (root.closeGo ? " · Close & Go" : "")
     toolTipSubText: servicios.map(n => n + "  " + pct((datos[n] || {}).sesion) + (libre ? t(" libre", " left") : t(" usado", " used"))).join("\n")
 
     P5Support.DataSource {
@@ -66,6 +115,21 @@ PlasmoidItem {
         onNewData: (source, data) => {
             if (source.indexOf("close-go") >= 0) {
                 root.closeGo = (data["stdout"] || "").trim() === "activo"
+            } else if (source.indexOf("--cuentas") >= 0) {
+                try {
+                    root.cuentas = JSON.parse(data["stdout"])
+                    if (Object.keys(root.cuentas).some(n => root.cuentas[n].sesion && root.servicios.indexOf(n) < 0)) root.actualizar(true)
+                } catch (e) {}
+            } else if (source.indexOf("--iniciar-sesion") >= 0) {
+                revisarCuentas.restart()
+            } else if (source.indexOf("--restablecer") >= 0) {
+                try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
+                root.actualizar(true)
+                root.ai("--recursos")
+            } else if (source.indexOf("--recursos") >= 0) {
+                try { root.propio = JSON.parse(data["stdout"]) } catch (e) {}
+            } else if (source.indexOf("--renovar") >= 0) {
+                try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
             } else {
                 try { root.datos = JSON.parse(data["stdout"]) } catch (e) {}
                 root.cargando = false
@@ -82,6 +146,36 @@ PlasmoidItem {
         interval: 30000; running: true; repeat: true
         onTriggered: root.ahora = Date.now() / 1000
     }
+    Timer {
+        interval: 30000; running: root.expanded; repeat: true; triggeredOnStart: true
+        onTriggered: { root.ai("--recursos"); root.ai("--renovar-estado"); root.ai("--cuentas") }
+    }
+    Timer {
+        id: revisarCuentas
+        interval: 15000
+        repeat: true
+        running: false
+        property int veces: 0
+        onRunningChanged: if (running) veces = 0
+        onTriggered: {
+            root.ai("--cuentas")
+            if (++veces >= 20 || root.sinSesion.length === 0) stop()
+        }
+    }
+    Timer {
+        id: releer
+        interval: 4000
+        onTriggered: root.ai("--renovar-estado")
+    }
+    Loader {
+        id: sistema
+        source: "Sistema.qml"
+        onLoaded: {
+            item.activo = Qt.binding(() => root.expanded)
+            item.gpu = Qt.binding(() => Plasmoid.configuration.verGpu)
+        }
+    }
+    onExpandedChanged: if (!root.expanded) ajustes = false
 
     component Logo: Kirigami.Icon {
         required property string servicio
@@ -254,20 +348,92 @@ PlasmoidItem {
         }
     }
 
+    component Fila: RowLayout {
+        id: fila
+        property var fuente
+        property string titulo
+        property string subtitulo
+        property bool activo: false
+        signal cambiado(bool valor)
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.largeSpacing
+        Item {
+            implicitWidth: Kirigami.Units.iconSizes.medium
+            implicitHeight: Kirigami.Units.iconSizes.medium
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: Kirigami.Units.iconSizes.small; height: width
+                source: fila.fuente
+                isMask: true
+                color: fila.activo ? Kirigami.Theme.highlightColor : root.texto
+            }
+        }
+        ColumnLayout {
+            spacing: 0
+            Layout.fillWidth: true
+            PlasmaComponents.Label {
+                text: fila.titulo
+                font.weight: Font.DemiBold
+            }
+            PlasmaComponents.Label {
+                text: fila.subtitulo
+                font: Kirigami.Theme.smallFont
+                opacity: 0.7
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+        }
+        PlasmaComponents.Switch {
+            checked: fila.activo
+            onToggled: fila.cambiado(checked)
+        }
+    }
+
+    component Seccion: PlasmaComponents.Label {
+        font.pointSize: Kirigami.Theme.smallFont.pointSize
+        font.weight: Font.DemiBold
+        opacity: 0.6
+        Layout.fillWidth: true
+    }
+
+    component Dato: PlasmaComponents.Label {
+        font.pointSize: Kirigami.Theme.smallFont.pointSize
+        font.features: ({ "tnum": 1 })
+    }
+
+    component Pagina: ColumnLayout {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        opacity: visible ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: root.duracion; easing.type: Easing.OutCubic } }
+    }
+
     fullRepresentation: ColumnLayout {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 17
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 17
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 18
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 18
+        Layout.minimumHeight: implicitHeight
+        Layout.preferredHeight: implicitHeight
+        Layout.maximumHeight: implicitHeight
         spacing: Kirigami.Units.largeSpacing * 2
 
         RowLayout {
             Layout.fillWidth: true
+            PlasmaComponents.ToolButton {
+                visible: root.ajustes
+                icon.name: "go-previous-symbolic"
+                display: PlasmaComponents.AbstractButton.IconOnly
+                text: root.t("Volver", "Back")
+                onClicked: root.ajustes = false
+            }
             Kirigami.Heading {
-                text: root.t("Uso de IA", "AI usage")
+                text: root.ajustes ? root.t("Configuración", "Settings") : "LUSE"
                 level: 4
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
             }
             PlasmaComponents.ToolButton {
+                visible: !root.ajustes
                 icon.name: "view-refresh-symbolic"
                 display: PlasmaComponents.AbstractButton.IconOnly
                 text: root.t("Actualizar", "Refresh")
@@ -275,136 +441,397 @@ PlasmoidItem {
                 onClicked: root.actualizar(true)
                 PlasmaComponents.ToolTip { text: root.t("Actualizar ahora", "Refresh now") }
             }
+            PlasmaComponents.ToolButton {
+                visible: !root.ajustes
+                icon.name: "configure"
+                display: PlasmaComponents.AbstractButton.IconOnly
+                text: root.t("Configuración", "Settings")
+                onClicked: root.ajustes = true
+                PlasmaComponents.ToolTip { text: root.t("Configuración", "Settings") }
+            }
         }
 
-        PlasmaComponents.Label {
-            visible: root.servicios.length === 0
-            text: root.t("Inicia sesión en Claude Code o Codex para ver tu uso", "Sign in to Claude Code or Codex to see your usage")
-            wrapMode: Text.WordWrap
-            opacity: 0.7
+        Item {
             Layout.fillWidth: true
-        }
+            implicitHeight: root.ajustes ? paginaAjustes.implicitHeight : paginaPrincipal.implicitHeight
 
-        Repeater {
-            model: root.servicios
-            ColumnLayout {
-                id: tarjeta
-                required property string modelData
-                readonly property var d: root.datos[modelData] || {}
-                Layout.fillWidth: true
-                spacing: Kirigami.Units.largeSpacing
+            Pagina {
+                id: paginaPrincipal
+                visible: !root.ajustes
+                spacing: Kirigami.Units.largeSpacing * 2
 
-                RowLayout {
+                PlasmaComponents.Label {
+                    visible: root.servicios.length === 0 && root.sinSesion.length === 0
+                    text: root.t("Inicia sesión en Claude Code o Codex para ver tu uso", "Sign in to Claude Code or Codex to see your usage")
+                    wrapMode: Text.WordWrap
+                    opacity: 0.7
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.largeSpacing
-                    Indicador {
-                        servicio: tarjeta.modelData
-                        tam: Kirigami.Units.iconSizes.medium
-                    }
+                }
+
+                Repeater {
+                    model: root.servicios
                     ColumnLayout {
-                        spacing: 0
+                        id: tarjeta
+                        required property string modelData
+                        readonly property var d: root.datos[modelData] || {}
                         Layout.fillWidth: true
-                        PlasmaComponents.Label {
-                            text: tarjeta.modelData
-                            font.weight: Font.DemiBold
+                        spacing: Kirigami.Units.largeSpacing
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.largeSpacing
+                            Indicador {
+                                servicio: tarjeta.modelData
+                                tam: Kirigami.Units.iconSizes.medium
+                            }
+                            ColumnLayout {
+                                spacing: 0
+                                Layout.fillWidth: true
+                                PlasmaComponents.Label {
+                                    text: tarjeta.modelData
+                                    font.weight: Font.DemiBold
+                                }
+                                PlasmaComponents.Label {
+                                    text: root.hace(tarjeta.d)
+                                    font: Kirigami.Theme.smallFont
+                                    opacity: 0.7
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                            PlasmaComponents.Label {
+                                text: root.pct(tarjeta.d.sesion)
+                                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.6
+                                font.weight: Font.Medium
+                                font.features: ({ "tnum": 1 })
+                            }
                         }
-                        PlasmaComponents.Label {
-                            text: root.hace(tarjeta.d)
-                            font: Kirigami.Theme.smallFont
-                            opacity: 0.7
+
+                        Repeater {
+                            model: [[root.t("Sesión", "Session"), "sesion", "reinicio"], [root.t("Semana", "Week"), "semana", "reinicio_semana"]]
+                            ColumnLayout {
+                                id: limite
+                                required property var modelData
+                                readonly property var v: tarjeta.d[modelData[1]]
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    PlasmaComponents.Label {
+                                        text: limite.modelData[0] + "  " + root.pct(limite.v)
+                                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                        font.features: ({ "tnum": 1 })
+                                        Layout.fillWidth: true
+                                    }
+                                    PlasmaComponents.Label {
+                                        text: root.falta(tarjeta.d[limite.modelData[2]])
+                                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                        font.features: ({ "tnum": 1 })
+                                        opacity: 0.7
+                                    }
+                                }
+                                Barra {
+                                    Layout.fillWidth: true
+                                    valor: root.valor(limite.v) || 0
+                                    tono: root.tono(limite.v)
+                                }
+                            }
                         }
-                    }
-                    Item { Layout.fillWidth: true }
-                    PlasmaComponents.Label {
-                        text: root.pct(tarjeta.d.sesion)
-                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.6
-                        font.weight: Font.Medium
-                        font.features: ({ "tnum": 1 })
                     }
                 }
 
                 Repeater {
-                    model: [[root.t("Sesión", "Session"), "sesion", "reinicio"], [root.t("Semana", "Week"), "semana", "reinicio_semana"]]
-                    ColumnLayout {
-                        id: limite
-                        required property var modelData
-                        readonly property var v: tarjeta.d[modelData[1]]
+                    model: root.sinSesion
+                    RowLayout {
+                        id: acceso
+                        required property string modelData
+                        readonly property bool cli: (root.cuentas[modelData] || {}).cli === true
                         Layout.fillWidth: true
-                        spacing: Kirigami.Units.smallSpacing
-                        RowLayout {
+                        spacing: Kirigami.Units.largeSpacing
+                        Logo {
+                            servicio: acceso.modelData
+                            opacity: 0.5
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                        }
+                        ColumnLayout {
+                            spacing: 0
                             Layout.fillWidth: true
                             PlasmaComponents.Label {
-                                text: limite.modelData[0] + "  " + root.pct(limite.v)
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize
-                                font.features: ({ "tnum": 1 })
-                                Layout.fillWidth: true
+                                text: acceso.modelData
+                                font.weight: Font.DemiBold
                             }
                             PlasmaComponents.Label {
-                                text: root.falta(tarjeta.d[limite.modelData[2]])
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize
-                                font.features: ({ "tnum": 1 })
+                                text: acceso.cli ? root.t("Sin sesión", "Signed out") : root.t("CLI no instalada", "CLI not installed")
+                                font: Kirigami.Theme.smallFont
                                 opacity: 0.7
                             }
                         }
-                        Barra {
-                            Layout.fillWidth: true
-                            valor: root.valor(limite.v) || 0
-                            tono: root.tono(limite.v)
+                        PlasmaComponents.Button {
+                            text: acceso.cli ? root.t("Iniciar sesión", "Sign in") : root.t("Instalar", "Install")
+                            icon.name: acceso.cli ? "go-next-symbolic" : "download-symbolic"
+                            onClicked: acceso.cli ? root.ai("--iniciar-sesion " + acceso.modelData) : Qt.openUrlExternally(root.instalar[acceso.modelData])
                         }
                     }
                 }
-            }
-        }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Kirigami.Units.largeSpacing
-            Item {
-                implicitWidth: Kirigami.Units.iconSizes.medium
-                implicitHeight: Kirigami.Units.iconSizes.medium
-                Kirigami.Icon {
-                    anchors.centerIn: parent
-                    width: Kirigami.Units.iconSizes.small; height: width
-                    source: root.iconos + "closego-symbolic.svg"
-                    isMask: true
-                    color: root.closeGo ? Kirigami.Theme.highlightColor : root.texto
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing
+                    Fila {
+                        fuente: root.iconos + "closego-symbolic.svg"
+                        titulo: "Close & Go"
+                        subtitulo: root.t("Sigue trabajando con la tapa cerrada", "Keep working with the lid closed")
+                        activo: root.closeGo
+                        onCambiado: valor => root.cambiarCloseGo(valor)
+                    }
+                    Fila {
+                        fuente: "chronometer"
+                        titulo: root.t("Auto-inicio", "Auto-start")
+                        subtitulo: !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
+                            : root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo)
+                            : root.t("Sin inicios pendientes", "Nothing scheduled")
+                        activo: root.renovar.activo === true
+                        onCambiado: valor => root.cambiarRenovar({ activo: valor })
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    visible: root.visibles.length > 0
+                    Kirigami.Separator { Layout.fillWidth: true; opacity: 0.5 }
+                    GridLayout {
+                        id: recursos
+                        Layout.fillWidth: true
+                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        columns: 1 + root.visibles.length
+                        columnSpacing: Kirigami.Units.largeSpacing
+                        rowSpacing: Kirigami.Units.smallSpacing
+                        readonly property var s: sistema.item
+                        readonly property bool cpu: root.visibles.indexOf("cpu") >= 0
+                        readonly property bool ram: root.visibles.indexOf("ram") >= 0
+                        readonly property bool gpu: root.visibles.indexOf("gpu") >= 0
+                        Dato { text: ""; Layout.fillWidth: true }
+                        Dato { visible: recursos.cpu; text: "CPU"; opacity: 0.6 }
+                        Dato { visible: recursos.ram; text: "RAM"; opacity: 0.6 }
+                        Dato { visible: recursos.gpu; text: "GPU"; opacity: 0.6 }
+                        Dato { visible: !!recursos.s; text: root.t("Sistema", "System"); opacity: 0.7; Layout.fillWidth: true }
+                        Dato { visible: !!recursos.s && recursos.cpu; text: root.porcentaje(recursos.s ? recursos.s.cpu : null) }
+                        Dato { visible: !!recursos.s && recursos.ram; text: root.memoria(recursos.s ? recursos.s.usada : null, recursos.s ? recursos.s.total : null) }
+                        Dato { visible: !!recursos.s && recursos.gpu; text: root.porcentaje(recursos.s ? recursos.s.usoGpu : null) }
+                        Dato { text: "LUSE"; opacity: 0.7; Layout.fillWidth: true }
+                        Dato { visible: recursos.cpu; text: root.porcentaje(root.propio.cpu) }
+                        Dato { visible: recursos.ram; text: root.bytes(root.propio.ram) }
+                        Dato { visible: recursos.gpu; text: root.porcentaje(root.propio.gpu) }
+                    }
                 }
             }
-            ColumnLayout {
-                spacing: 0
-                Layout.fillWidth: true
-                PlasmaComponents.Label {
-                    text: "Close & Go"
-                    font.weight: Font.DemiBold
+
+            Pagina {
+                id: paginaAjustes
+                visible: root.ajustes
+                spacing: Kirigami.Units.largeSpacing
+
+                Seccion { text: root.t("Apariencia", "Appearance") }
+                RowLayout {
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: root.t("Mostrar", "Show"); Layout.fillWidth: true }
+                    Segmentado {
+                        opciones: [root.t("Usado", "Used"), root.t("Libre", "Left")]
+                        actual: root.libre ? 1 : 0
+                        onElegido: i => Plasmoid.configuration.libre = i === 1
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: root.t("Panel", "Panel"); Layout.fillWidth: true }
+                    Segmentado {
+                        opciones: [root.t("Número", "Number"), root.t("Círculo", "Ring")]
+                        actual: root.circulo ? 1 : 0
+                        onElegido: i => Plasmoid.configuration.circulo = i === 1
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: root.t("Recursos", "Resources"); Layout.fillWidth: true }
+                    Repeater {
+                        model: root.metricas
+                        Rectangle {
+                            id: metrica
+                            required property var modelData
+                            readonly property bool elegida: modelData[2]
+                            implicitWidth: etiquetaMetrica.implicitWidth + Kirigami.Units.largeSpacing * 2
+                            implicitHeight: Kirigami.Units.gridUnit * 1.6
+                            radius: height / 2
+                            color: elegida ? Kirigami.Theme.highlightColor : (zonaMetrica.containsMouse ? Qt.rgba(root.texto.r, root.texto.g, root.texto.b, 0.2) : root.pista)
+                            Behavior on color { ColorAnimation { duration: root.duracion } }
+                            PlasmaComponents.Label {
+                                id: etiquetaMetrica
+                                anchors.centerIn: parent
+                                text: metrica.modelData[1]
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                font.weight: metrica.elegida ? Font.DemiBold : Font.Normal
+                                color: metrica.elegida ? Kirigami.Theme.highlightedTextColor : root.texto
+                            }
+                            MouseArea {
+                                id: zonaMetrica
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    const clave = { cpu: "verCpu", ram: "verRam", gpu: "verGpu" }[metrica.modelData[0]]
+                                    Plasmoid.configuration[clave] = !metrica.elegida
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Seccion {
+                    text: root.t("Auto-inicio", "Auto-start")
+                    Layout.topMargin: Kirigami.Units.largeSpacing
                 }
                 PlasmaComponents.Label {
-                    text: root.t("Sigue trabajando con la tapa cerrada", "Keep working with the lid closed")
+                    text: root.t("Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.",
+                                 "Sends a tiny message when each window opens so your quota resets sooner.")
                     font: Kirigami.Theme.smallFont
                     opacity: 0.7
+                    wrapMode: Text.WordWrap
                     Layout.fillWidth: true
-                    elide: Text.ElideRight
                 }
-            }
-            PlasmaComponents.Switch {
-                checked: root.closeGo
-                onToggled: root.cambiarCloseGo(checked)
-            }
-        }
+                RowLayout {
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: root.t("Cuentas", "Accounts"); Layout.fillWidth: true }
+                    Repeater {
+                        model: root.renovar.disponibles || []
+                        PlasmaComponents.CheckBox {
+                            required property string modelData
+                            text: modelData
+                            checked: (root.renovar.cuentas || {})[modelData] === true
+                            onToggled: {
+                                const cuentas = Object.assign({}, root.renovar.cuentas)
+                                cuentas[modelData] = checked
+                                root.cambiarRenovar({ cuentas: cuentas })
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    readonly property int desde: root.renovar.desde !== undefined ? root.renovar.desde : 6
+                    readonly property int hasta: root.renovar.hasta !== undefined ? root.renovar.hasta : 24
+                    PlasmaComponents.Label { text: root.t("Desde", "From"); Layout.fillWidth: true }
+                    PlasmaComponents.ComboBox {
+                        model: Array.from({ length: 24 }, (_, h) => root.hora(h))
+                        currentIndex: parent.desde
+                        onActivated: i => root.cambiarRenovar({ desde: i, hasta: Math.max(parent.hasta, i + 1) })
+                    }
+                    PlasmaComponents.Label { text: root.t("hasta", "until") }
+                    PlasmaComponents.ComboBox {
+                        readonly property var opciones: [{ texto: root.t("Todo el día", "All day"), valor: 24 }]
+                            .concat(Array.from({ length: 23 - parent.desde }, (_, i) => ({ texto: root.hora(parent.desde + i + 1), valor: parent.desde + i + 1 })))
+                        model: opciones
+                        textRole: "texto"
+                        currentIndex: parent.hasta >= 24 ? 0 : parent.hasta - parent.desde
+                        onActivated: i => root.cambiarRenovar({ hasta: opciones[i].valor })
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: root.t("Días", "Days"); Layout.fillWidth: true }
+                    Repeater {
+                        model: root.es ? ["L", "M", "X", "J", "V", "S", "D"] : ["M", "T", "W", "T", "F", "S", "S"]
+                        Rectangle {
+                            id: chip
+                            required property int index
+                            required property string modelData
+                            readonly property bool elegido: (root.renovar.dias || []).indexOf(index) >= 0
+                            implicitWidth: Kirigami.Units.gridUnit * 1.6
+                            implicitHeight: implicitWidth
+                            radius: width / 2
+                            color: elegido ? Kirigami.Theme.highlightColor : (zona.containsMouse ? Qt.rgba(root.texto.r, root.texto.g, root.texto.b, 0.2) : root.pista)
+                            Behavior on color { ColorAnimation { duration: root.duracion } }
+                            PlasmaComponents.Label {
+                                anchors.centerIn: parent
+                                text: chip.modelData
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                font.weight: chip.elegido ? Font.DemiBold : Font.Normal
+                                color: chip.elegido ? Kirigami.Theme.highlightedTextColor : root.texto
+                            }
+                            MouseArea {
+                                id: zona
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    const dias = (root.renovar.dias || []).filter(d => d !== chip.index)
+                                    if (!chip.elegido) dias.push(chip.index)
+                                    root.cambiarRenovar({ dias: dias.sort() })
+                                }
+                            }
+                        }
+                    }
+                }
+                PlasmaComponents.Label {
+                    visible: (root.renovar.vista || []).length > 0
+                    text: root.t("Ventanas: ", "Windows: ") + (root.renovar.vista || []).map(v => root.horaDe(v[0]) + "–" + root.horaDe(v[1])).join(" · ")
+                    font.pointSize: Kirigami.Theme.smallFont.pointSize
+                    font.features: ({ "tnum": 1 })
+                    opacity: 0.7
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+                PlasmaComponents.Label {
+                    readonly property var e: (root.renovar.historial || []).slice(-1)[0]
+                    visible: !!e
+                    textFormat: Text.PlainText
+                    text: !e ? "" : (e.ok ? "✓ " : "✗ ") + e.cuenta + " · " + root.cuando(e.ts)
+                        + (e.ok && e.tokens ? " · " + e.tokens + " tokens" : "") + (!e.ok && e.error ? " · " + e.error : "")
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.7
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
 
-        Item { Layout.fillHeight: true }
-
-        RowLayout {
-            Layout.fillWidth: true
-            Segmentado {
-                opciones: [root.t("Usado", "Used"), root.t("Libre", "Left")]
-                actual: root.libre ? 1 : 0
-                onElegido: i => Plasmoid.configuration.libre = i === 1
-            }
-            Item { Layout.fillWidth: true }
-            Segmentado {
-                opciones: [root.t("Número", "Number"), root.t("Círculo", "Ring")]
-                actual: root.circulo ? 1 : 0
-                onElegido: i => Plasmoid.configuration.circulo = i === 1
+                Seccion {
+                    text: root.t("Restablecer", "Reset")
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing
+                    PlasmaComponents.Label {
+                        text: restablecer.confirmar
+                            ? root.t("Se apagan Close & Go y el auto-inicio, se borra la caché y todo vuelve a los valores de fábrica.",
+                                     "Close & Go and auto-start turn off, the cache is cleared and everything returns to defaults.")
+                            : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.7
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    PlasmaComponents.Button {
+                        id: restablecer
+                        property bool confirmar: false
+                        text: confirmar ? root.t("Confirmar", "Confirm") : root.t("Restablecer", "Reset")
+                        icon.name: confirmar ? "dialog-warning-symbolic" : "edit-reset-symbolic"
+                        onClicked: {
+                            if (confirmar) {
+                                confirmar = false
+                                root.restablecer()
+                            } else {
+                                confirmar = true
+                                cancelarRestablecer.restart()
+                            }
+                        }
+                        Timer {
+                            id: cancelarRestablecer
+                            interval: 5000
+                            onTriggered: restablecer.confirmar = false
+                        }
+                    }
+                }
             }
         }
     }
