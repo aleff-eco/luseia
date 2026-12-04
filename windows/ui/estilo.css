@@ -1,0 +1,164 @@
+:root {
+  color-scheme: light dark;
+  --fondo: oklch(0.985 0 0);
+  --texto: oklch(0.22 0 0);
+  --suave: oklch(0.22 0 0 / 0.62);
+  --pista: oklch(0.22 0 0 / 0.1);
+  --acento: oklch(0.6 0.17 255);
+  --sobre-acento: oklch(0.99 0 0);
+  --aviso: oklch(0.74 0.16 70);
+  --critico: oklch(0.6 0.21 25);
+  --radio: 10px;
+  --duracion: 200ms;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  font-kerning: normal;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: oklch(0.24 0 0);
+    --texto: oklch(0.95 0 0);
+    --suave: oklch(0.95 0 0 / 0.62);
+    --pista: oklch(0.95 0 0 / 0.12);
+    --acento: oklch(0.7 0.15 255);
+    --sobre-acento: oklch(0.2 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --duracion: 0ms; }
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  background: var(--fondo);
+  color: var(--texto);
+  overflow: hidden;
+  user-select: none;
+}
+
+#app { padding: 14px 16px 16px; }
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button:focus-visible, select:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.cabecera { display: flex; align-items: center; gap: 4px; margin-bottom: 14px; }
+.cabecera h1 { flex: 1; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+
+.icono {
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  border-radius: 99px;
+  transition: background var(--duracion) ease-out;
+}
+.icono:hover { background: var(--pista); }
+.icono:active { background: color-mix(in oklch, var(--pista), var(--texto) 10%); }
+.icono:disabled { opacity: 0.4; cursor: default; }
+#engranaje svg { stroke-width: 2; }
+
+.pagina { display: flex; flex-direction: column; gap: 14px; animation: entrar var(--duracion) ease-out; }
+@keyframes entrar { from { opacity: 0; transform: translateY(4px); } }
+
+#servicios { display: flex; flex-direction: column; gap: 18px; }
+
+.servicio { display: flex; flex-direction: column; gap: 10px; }
+.servicio-cabecera { display: flex; align-items: center; gap: 12px; }
+.logo { width: 32px; height: 32px; display: grid; place-items: center; }
+.logo svg { width: 28px; height: 28px; fill: currentColor; stroke: none; }
+.servicio-nombre { flex: 1; display: flex; flex-direction: column; }
+.servicio-nombre strong { font-weight: 600; }
+.servicio-nombre small, .limite small { color: var(--suave); font-size: 11.5px; }
+.porcentaje { font-size: 22px; font-weight: 500; letter-spacing: -0.02em; }
+.viejo { opacity: 0.5; }
+
+.limite { display: flex; flex-direction: column; gap: 5px; }
+.limite-texto { display: flex; justify-content: space-between; font-size: 11.5px; }
+.barra { height: 4px; border-radius: 99px; background: var(--pista); overflow: hidden; }
+.barra i { display: block; height: 100%; border-radius: inherit; background: var(--acento); transition: width var(--duracion) ease-out, background var(--duracion) ease-out; }
+.barra i.aviso { background: var(--aviso); }
+.barra i.critico { background: var(--critico); }
+
+.numeros, .porcentaje, .limite-texto, .recursos { font-variant-numeric: tabular-nums; }
+
+.filas { display: flex; flex-direction: column; gap: 10px; }
+.fila { display: flex; align-items: center; gap: 12px; }
+.fila-icono { width: 32px; height: 32px; display: grid; place-items: center; transition: color var(--duracion) ease-out; }
+.fila-icono svg { fill: none; }
+#icono-closego svg { fill: currentColor; stroke: none; }
+.fila-icono.activo { color: var(--acento); }
+.fila-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fila-texto strong { font-weight: 600; }
+.fila-texto small { color: var(--suave); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.interruptor {
+  position: relative;
+  flex: none;
+  width: 40px; height: 22px;
+  border-radius: 99px;
+  background: var(--pista);
+  transition: background var(--duracion) ease-out;
+}
+.interruptor::after {
+  content: "";
+  position: absolute; top: 3px; left: 3px;
+  width: 16px; height: 16px;
+  border-radius: 99px;
+  background: var(--texto);
+  transition: transform var(--duracion) ease-out, background var(--duracion) ease-out;
+}
+.interruptor[aria-checked="true"] { background: var(--acento); }
+.interruptor[aria-checked="true"]::after { transform: translateX(18px); background: var(--sobre-acento); }
+.interruptor:disabled { opacity: 0.5; cursor: default; }
+
+.recursos {
+  display: grid;
+  column-gap: 14px; row-gap: 3px;
+  padding-top: 10px;
+  border-top: 1px solid var(--pista);
+  font-size: 11.5px;
+}
+.recursos .nombre, .recursos .encabezado { color: var(--suave); }
+
+h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0.02em; margin-top: 4px; }
+.nota { font-size: 11.5px; color: var(--suave); max-width: 65ch; text-wrap: pretty; }
+
+.ajuste { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+
+.segmentado { display: flex; padding: 2px; border-radius: 99px; background: var(--pista); }
+.segmentado button { min-width: 64px; height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; opacity: 0.7; transition: background var(--duracion) ease-out, opacity var(--duracion) ease-out; }
+.segmentado button[aria-pressed="true"] { background: var(--fondo); font-weight: 600; opacity: 1; }
+
+.chips { display: flex; gap: 4px; }
+.chip { min-width: 28px; height: 28px; padding: 0 9px; border-radius: 99px; font-size: 12px; background: var(--pista); transition: background var(--duracion) ease-out, color var(--duracion) ease-out; }
+.chip:hover { background: color-mix(in oklch, var(--pista), var(--texto) 8%); }
+.chip[aria-pressed="true"] { background: var(--acento); color: var(--sobre-acento); font-weight: 600; }
+#restablecer { flex: none; padding: 0 12px; }
+#restablecer.confirmar { background: var(--critico); color: oklch(0.99 0 0); font-weight: 600; }
+
+select {
+  font: inherit;
+  color: inherit;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--pista);
+  border-radius: 8px;
+  background: var(--fondo);
+  font-variant-numeric: tabular-nums;
+}

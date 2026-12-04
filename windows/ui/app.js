@@ -1,0 +1,344 @@
+const {invoke} = window.__TAURI__.core;
+const {listen} = window.__TAURI__.event;
+
+const es = (navigator.language || '').startsWith('es');
+const TEXTOS = es ? {
+    cabecera: 'LUSE', configuracion: 'Configuración', sesion: 'Sesión', semana: 'Semana',
+    restablecer: 'Restablecer', confirmar: 'Confirmar', restablecerAyuda: 'Si algo deja de funcionar, vuelve a empezar desde cero.',
+    restablecerAviso: 'Se apagan Close & Go y el auto-inicio, se borra la caché y todo vuelve a los valores de fábrica.',
+    ahora: 'Ahora', hace: m => `Hace ${m} min`, sinConexion: 'Sin conexión', sinDatos: 'Sin datos',
+    resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
+    todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
+} : {
+    cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
+    restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
+    restablecerAviso: 'Close & Go and auto-start turn off, the cache is cleared and everything returns to defaults.',
+    ahora: 'Now', hace: m => `${m} min ago`, sinConexion: 'Offline', sinDatos: 'No data',
+    resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
+    todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+};
+const ETIQUETAS_EN = {
+    closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Auto-start', sistema: 'System',
+    apariencia: 'Appearance', mostrar: 'Show', recursos: 'Resources', usado: 'Used', libre: 'Left', inicioWindows: 'Start with Windows',
+    explicacion: 'Sends a tiny message when each window opens so your quota resets sooner.', cuentas: 'Accounts',
+    desde: 'From', hasta: 'Until', dias: 'Days', despertar: 'Wake the computer',
+    restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
+};
+
+const $ = id => document.getElementById(id);
+const estado = {datos: {}, renovar: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false};
+
+const hora = h => `${String(h % 24).padStart(2, '0')}:00`;
+const reloj = ts => new Date(ts * 1000).toLocaleTimeString(navigator.language, {hour: '2-digit', minute: '2-digit', hour12: false});
+const finito = v => typeof v === 'number' && Number.isFinite(v);
+
+function cuando(ts) {
+    if (!finito(ts))
+        return '';
+    const dia = d => new Date(d).setHours(0, 0, 0, 0);
+    const dias = Math.round((dia(ts * 1000) - dia(Date.now())) / 86400000);
+    const etiqueta = dias === 0 ? TEXTOS.hoy : dias === 1 ? TEXTOS.manana
+        : new Date(ts * 1000).toLocaleDateString(navigator.language, {weekday: 'short'});
+    return `${etiqueta} ${reloj(ts)}`;
+}
+
+function falta(ts) {
+    if (!finito(ts))
+        return '';
+    const m = Math.max(0, Math.round((ts - Date.now() / 1000) / 60));
+    const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+    const relativo = d > 0 ? `${d} d ${h} h` : h > 0 ? `${h} h ${m % 60} min` : `${m} min`;
+    return `${relativo} · ${d > 0 ? cuando(ts) : reloj(ts)}`;
+}
+
+const bytes = b => !finito(b) ? '–' : b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : `${Math.round(b / 1048576)} MB`;
+const memoria = (u, t) => !finito(u) || !finito(t) ? '–' : t >= 1073741824
+    ? `${(u / 1073741824).toFixed(1)}/${(t / 1073741824).toFixed(1)} GB` : `${bytes(u)} / ${bytes(t)}`;
+const carga = v => !finito(v) ? '–' : v === 0 ? '0%' : v > 0 && v < 0.01 ? '<0.01%' : `${v < 10 ? v.toFixed(v < 1 ? 2 : 1) : Math.round(v)}%`;
+const valor = v => !finito(v) ? null : estado.prefs.libre ? 100 - v : v;
+const pct = v => finito(valor(v)) ? `${Math.round(valor(v))}%` : '–';
+const tono = v => !finito(v) ? '' : v >= 95 ? 'critico' : v >= 80 ? 'aviso' : '';
+
+function hace(d) {
+    if (d.viejo)
+        return TEXTOS.sinConexion;
+    if (!finito(d.actualizado))
+        return TEXTOS.sinDatos;
+    const m = Math.round((Date.now() / 1000 - d.actualizado) / 60);
+    return m < 1 ? TEXTOS.ahora : TEXTOS.hace(m);
+}
+
+function elemento(etiqueta, clase, texto) {
+    const e = document.createElement(etiqueta);
+    if (clase)
+        e.className = clase;
+    if (texto !== undefined)
+        e.textContent = texto;
+    return e;
+}
+
+function pintarServicios() {
+    const contenedor = $('servicios');
+    const nombres = Object.keys(estado.datos);
+    $('vacio').hidden = nombres.length > 0;
+    contenedor.replaceChildren(...nombres.map(nombre => {
+        const d = estado.datos[nombre] || {};
+        const tarjeta = elemento('div', `servicio${d.viejo ? ' viejo' : ''}`);
+        const cabecera = elemento('div', 'servicio-cabecera');
+        const logo = elemento('span', 'logo');
+        logo.innerHTML = estado.logos[nombre] || '';
+        const titulo = elemento('div', 'servicio-nombre');
+        titulo.append(elemento('strong', '', nombre), elemento('small', '', hace(d)));
+        cabecera.append(logo, titulo, elemento('span', 'porcentaje', pct(d.sesion)));
+        tarjeta.append(cabecera);
+        for (const [etiqueta, clave, reinicio] of [[TEXTOS.sesion, 'sesion', 'reinicio'], [TEXTOS.semana, 'semana', 'reinicio_semana']]) {
+            const limite = elemento('div', 'limite');
+            const texto = elemento('div', 'limite-texto');
+            texto.append(elemento('span', '', `${etiqueta}  ${pct(d[clave])}`), elemento('small', '', falta(d[reinicio])));
+            const barra = elemento('div', 'barra');
+            const relleno = elemento('i', tono(d[clave]));
+            relleno.style.width = `${Math.max(0, Math.min(100, valor(d[clave]) ?? 0))}%`;
+            barra.append(relleno);
+            limite.append(texto, barra);
+            tarjeta.append(limite);
+        }
+        return tarjeta;
+    }));
+    ajustarAlto();
+}
+
+function interruptor(id, activo) {
+    $(id).setAttribute('aria-checked', String(Boolean(activo)));
+}
+
+function pintarRenovar() {
+    const r = estado.renovar;
+    interruptor('renovar', r.activo);
+    interruptor('despertar', r.despertar);
+    $('renovar').closest('.fila').querySelector('.fila-icono').classList.toggle('activo', Boolean(r.activo));
+    $('renovar-resumen').textContent = !r.activo ? TEXTOS.resumen : r.proximo ? TEXTOS.proximo(cuando(r.proximo)) : TEXTOS.sinPendientes;
+
+    const cuentas = $('cuentas');
+    cuentas.replaceChildren(...(r.disponibles || []).map(nombre => {
+        const chip = elemento('button', 'chip', nombre);
+        chip.setAttribute('aria-pressed', String(r.cuentas?.[nombre] === true));
+        chip.onclick = () => cambiarRenovar({cuentas: {...r.cuentas, [nombre]: r.cuentas?.[nombre] !== true}});
+        return chip;
+    }));
+
+    const desde = Number.isInteger(r.desde) ? r.desde : 6;
+    const hasta = Number.isInteger(r.hasta) ? r.hasta : 24;
+    $('desde').replaceChildren(...Array.from({length: 24}, (_, h) => new Option(hora(h), h, false, h === desde)));
+    $('hasta').replaceChildren(new Option(TEXTOS.todoElDia, 24, false, hasta >= 24),
+        ...Array.from({length: 23 - desde}, (_, i) => new Option(hora(desde + i + 1), desde + i + 1, false, desde + i + 1 === hasta)));
+
+    $('dias').replaceChildren(...TEXTOS.letras.map((letra, i) => {
+        const chip = elemento('button', 'chip', letra);
+        const elegido = (r.dias || []).includes(i);
+        chip.setAttribute('aria-pressed', String(elegido));
+        chip.onclick = () => cambiarRenovar({dias: elegido ? r.dias.filter(d => d !== i) : [...(r.dias || []), i].sort((a, b) => a - b)});
+        return chip;
+    }));
+
+    const ventanas = (r.vista || []).map(([a, b]) => `${reloj(a)}–${reloj(b)}`);
+    $('vista').hidden = ventanas.length === 0;
+    $('vista').textContent = `${TEXTOS.ventanas}: ${ventanas.join(' · ')}`;
+    const ultimo = (r.historial || []).at(-1);
+    $('historial').hidden = !ultimo;
+    if (ultimo) {
+        $('historial').textContent = `${ultimo.ok ? '✓' : '✗'} ${ultimo.cuenta} · ${cuando(ultimo.ts)}`
+            + (ultimo.ok && ultimo.tokens ? ` · ${ultimo.tokens} tokens` : '') + (!ultimo.ok && ultimo.error ? ` · ${ultimo.error}` : '');
+    }
+    ajustarAlto();
+}
+
+const METRICAS = ['cpu', 'ram', 'gpu'];
+const metricaVisible = m => estado.prefs[m] !== false;
+
+function pintarPreferencias() {
+    for (const boton of $('modo').children)
+        boton.setAttribute('aria-pressed', String((boton.dataset.valor === 'libre') === Boolean(estado.prefs.libre)));
+    interruptor('inicio', estado.prefs.inicio);
+    for (const chip of $('metricas').children)
+        chip.setAttribute('aria-pressed', String(metricaVisible(chip.dataset.metrica)));
+    const visibles = METRICAS.filter(metricaVisible);
+    $('recursos').hidden = visibles.length === 0;
+    $('recursos').style.gridTemplateColumns = `1fr ${'auto '.repeat(visibles.length)}`.trim();
+    for (const celda of $('recursos').querySelectorAll('[data-metrica]'))
+        celda.hidden = !metricaVisible(celda.dataset.metrica);
+    ajustarAlto();
+}
+
+async function cambiarRenovar(cambios) {
+    estado.renovar = {...estado.renovar, ...cambios};
+    pintarRenovar();
+    estado.renovar = await invoke('renovar_config', {cambios});
+    pintarRenovar();
+}
+
+async function cambiarPreferencias(cambios) {
+    estado.prefs = {...estado.prefs, ...cambios};
+    pintarPreferencias();
+    pintarServicios();
+    estado.prefs = await invoke('guardar_preferencias', {cambios});
+    pintarPreferencias();
+}
+
+async function muestrear() {
+    const r = await invoke('recursos');
+    $('cpu-sistema').textContent = carga(r.sistema?.cpu);
+    $('ram-sistema').textContent = memoria(r.sistema?.usada, r.sistema?.total);
+    $('gpu-sistema').textContent = carga(r.sistema?.gpu);
+    $('cpu-propio').textContent = carga(r.propio?.cpu);
+    $('ram-propio').textContent = bytes(r.propio?.ram);
+    $('gpu-propio').textContent = carga(r.propio?.gpu);
+}
+
+let ajustePendiente = 0;
+function ajustarAlto() {
+    cancelAnimationFrame(ajustePendiente);
+    ajustePendiente = requestAnimationFrame(() => invoke('ajustar_alto', {alto: document.getElementById('app').offsetHeight}));
+}
+
+let cancelarRestablecer = 0;
+function confirmarRestablecer(confirmar) {
+    clearTimeout(cancelarRestablecer);
+    $('restablecer').classList.toggle('confirmar', confirmar);
+    $('restablecer').textContent = confirmar ? TEXTOS.confirmar : TEXTOS.restablecer;
+    $('restablecer-ayuda').textContent = confirmar ? TEXTOS.restablecerAviso : TEXTOS.restablecerAyuda;
+    if (confirmar)
+        cancelarRestablecer = setTimeout(() => confirmarRestablecer(false), 5000);
+    ajustarAlto();
+}
+
+async function restablecer() {
+    if (!$('restablecer').classList.contains('confirmar')) {
+        confirmarRestablecer(true);
+        return;
+    }
+    confirmarRestablecer(false);
+    $('restablecer').disabled = true;
+    try {
+        estado.renovar = await invoke('restablecer');
+        estado.prefs = await invoke('preferencias');
+        estado.closeGo = false;
+        interruptor('closego', false);
+        $('icono-closego').classList.remove('activo');
+        pintarPreferencias();
+        pintarRenovar();
+        refrescar(true);
+        muestrear();
+    } finally {
+        $('restablecer').disabled = false;
+    }
+}
+
+function mostrarAjustes(abrir) {
+    estado.ajustes = abrir;
+    $('principal').hidden = abrir;
+    $('ajustes').hidden = !abrir;
+    $('volver').hidden = !abrir;
+    $('refrescar').hidden = abrir;
+    $('engranaje').hidden = abrir;
+    $('titulo').textContent = abrir ? TEXTOS.configuracion : TEXTOS.cabecera;
+    ajustarAlto();
+}
+
+async function refrescar(forzar) {
+    $('refrescar').disabled = true;
+    try {
+        estado.datos = await invoke('actualizar', {forzar});
+        pintarServicios();
+    } finally {
+        $('refrescar').disabled = false;
+    }
+}
+
+async function alMostrar() {
+    mostrarAjustes(false);
+    estado.closeGo = await invoke('close_go_estado');
+    interruptor('closego', estado.closeGo);
+    $('icono-closego').classList.toggle('activo', estado.closeGo);
+    estado.renovar = await invoke('renovar_estado');
+    pintarRenovar();
+    refrescar(false);
+    muestrear();
+}
+
+async function iniciar() {
+    if (!es) {
+        document.documentElement.lang = 'en';
+        for (const e of document.querySelectorAll('[data-t]'))
+            e.textContent = ETIQUETAS_EN[e.dataset.t] ?? e.textContent;
+    }
+    $('titulo').textContent = TEXTOS.cabecera;
+    for (const nombre of ['Claude', 'Codex'])
+        estado.logos[nombre] = await invoke('logo', {servicio: nombre});
+    $('icono-closego').innerHTML = await invoke('logo', {servicio: 'closego'});
+
+    $('volver').onclick = () => mostrarAjustes(false);
+    $('engranaje').onclick = () => mostrarAjustes(true);
+    $('refrescar').onclick = () => refrescar(true);
+    $('renovar').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
+    $('despertar').onclick = () => cambiarRenovar({despertar: estado.renovar.despertar !== true});
+    $('desde').onchange = e => {
+        const desde = Number(e.target.value);
+        cambiarRenovar({desde, hasta: Math.max(estado.renovar.hasta ?? 24, desde + 1)});
+    };
+    $('hasta').onchange = e => cambiarRenovar({hasta: Number(e.target.value)});
+    $('restablecer').onclick = restablecer;
+    $('inicio').onclick = () => cambiarPreferencias({inicio: estado.prefs.inicio !== true});
+    for (const boton of $('modo').children)
+        boton.onclick = () => cambiarPreferencias({libre: boton.dataset.valor === 'libre'});
+    for (const chip of $('metricas').children)
+        chip.onclick = () => cambiarPreferencias({[chip.dataset.metrica]: !metricaVisible(chip.dataset.metrica)});
+    $('closego').onclick = async () => {
+        const activar = !estado.closeGo;
+        estado.closeGo = activar;
+        interruptor('closego', activar);
+        $('closego').disabled = true;
+        try {
+            estado.closeGo = await invoke('close_go', {activar});
+        } catch (error) {
+            estado.closeGo = !activar;
+            console.error(error);
+        } finally {
+            $('closego').disabled = false;
+            interruptor('closego', estado.closeGo);
+            $('icono-closego').classList.toggle('activo', estado.closeGo);
+        }
+    };
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape')
+            estado.ajustes ? mostrarAjustes(false) : window.__TAURI__.window.getCurrentWindow().hide();
+    });
+
+    await listen('datos', e => {
+        estado.datos = e.payload;
+        pintarServicios();
+    });
+    await listen('renovar', e => {
+        estado.renovar = e.payload;
+        pintarRenovar();
+    });
+    await listen('close_go', e => {
+        estado.closeGo = e.payload;
+        interruptor('closego', estado.closeGo);
+        $('icono-closego').classList.toggle('activo', estado.closeGo);
+    });
+    await listen('mostrar', alMostrar);
+
+    estado.prefs = await invoke('preferencias');
+    pintarPreferencias();
+    estado.datos = await invoke('datos');
+    pintarServicios();
+    estado.renovar = await invoke('renovar_estado');
+    pintarRenovar();
+    setInterval(() => {
+        if (document.visibilityState === 'visible')
+            muestrear();
+    }, 2000);
+    setInterval(pintarServicios, 30000);
+}
+
+iniciar();

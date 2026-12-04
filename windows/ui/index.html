@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LUSE</title>
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <main id="app">
+    <header class="cabecera">
+      <button id="volver" class="icono" hidden aria-label="Volver">
+        <svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>
+      </button>
+      <h1 id="titulo">LUSE</h1>
+      <button id="refrescar" class="icono" aria-label="Actualizar">
+        <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" /></svg>
+      </button>
+      <button id="engranaje" class="icono" aria-label="Configuración">
+        <svg viewBox="0 0 24 24"><path d="M19.03 10.43 L21.52 10.76 L21.52 13.24 L19.03 13.57 L18.08 15.86 L19.61 17.85 L17.85 19.61 L15.86 18.08 L13.57 19.03 L13.24 21.52 L10.76 21.52 L10.43 19.03 L8.14 18.08 L6.15 19.61 L4.39 17.85 L5.92 15.86 L4.97 13.57 L2.48 13.24 L2.48 10.76 L4.97 10.43 L5.92 8.14 L4.39 6.15 L6.15 4.39 L8.14 5.92 L10.43 4.97 L10.76 2.48 L13.24 2.48 L13.57 4.97 L15.86 5.92 L17.85 4.39 L19.61 6.15 L18.08 8.14Z" /><circle cx="12" cy="12" r="3" /></svg>
+      </button>
+    </header>
+
+    <section id="principal" class="pagina">
+      <p id="vacio" class="nota" hidden>Inicia sesión en Claude Code o Codex para ver tu uso</p>
+      <div id="servicios"></div>
+      <div class="filas">
+        <div class="fila">
+          <span class="fila-icono" id="icono-closego"></span>
+          <div class="fila-texto">
+            <strong>Close &amp; Go</strong>
+            <small data-t="closeGoDescripcion">Sigue trabajando con la tapa cerrada</small>
+          </div>
+          <button class="interruptor" id="closego" role="switch" aria-checked="false" aria-label="Close & Go"></button>
+        </div>
+        <div class="fila">
+          <span class="fila-icono">
+            <svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" /><path d="M8 6.5V9l1.6 1.2M6.5 1.5h3M8 1.5V4" /></svg>
+          </span>
+          <div class="fila-texto">
+            <strong data-t="autoInicio">Auto-inicio</strong>
+            <small id="renovar-resumen">Arranca tu cuota antes de trabajar</small>
+          </div>
+          <button class="interruptor" id="renovar" role="switch" aria-checked="false" aria-label="Auto-inicio"></button>
+        </div>
+      </div>
+      <div class="recursos" id="recursos">
+        <span></span>
+        <span class="encabezado" data-metrica="cpu">CPU</span>
+        <span class="encabezado" data-metrica="ram">RAM</span>
+        <span class="encabezado" data-metrica="gpu">GPU</span>
+        <span class="nombre" data-t="sistema">Sistema</span>
+        <span data-metrica="cpu" id="cpu-sistema">–</span>
+        <span data-metrica="ram" id="ram-sistema">–</span>
+        <span data-metrica="gpu" id="gpu-sistema">–</span>
+        <span class="nombre">LUSE</span>
+        <span data-metrica="cpu" id="cpu-propio">–</span>
+        <span data-metrica="ram" id="ram-propio">–</span>
+        <span data-metrica="gpu" id="gpu-propio">–</span>
+      </div>
+    </section>
+
+    <section id="ajustes" class="pagina" hidden>
+      <h2 data-t="apariencia">Apariencia</h2>
+      <div class="ajuste">
+        <span data-t="mostrar">Mostrar</span>
+        <div class="segmentado" id="modo">
+          <button data-valor="usado" data-t="usado">Usado</button>
+          <button data-valor="libre" data-t="libre">Libre</button>
+        </div>
+      </div>
+      <div class="ajuste">
+        <span data-t="recursos">Recursos</span>
+        <div class="chips" id="metricas">
+          <button class="chip" data-metrica="cpu">CPU</button>
+          <button class="chip" data-metrica="ram">RAM</button>
+          <button class="chip" data-metrica="gpu">GPU</button>
+        </div>
+      </div>
+      <div class="ajuste">
+        <span data-t="inicioWindows">Iniciar con Windows</span>
+        <button class="interruptor" id="inicio" role="switch" aria-checked="false"></button>
+      </div>
+
+      <h2 data-t="autoInicio">Auto-inicio</h2>
+      <p class="nota" data-t="explicacion">Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.</p>
+      <div class="ajuste">
+        <span data-t="cuentas">Cuentas</span>
+        <div class="chips" id="cuentas"></div>
+      </div>
+      <div class="ajuste">
+        <span data-t="desde">Desde</span>
+        <select id="desde"></select>
+      </div>
+      <div class="ajuste">
+        <span data-t="hasta">Hasta</span>
+        <select id="hasta"></select>
+      </div>
+      <div class="ajuste">
+        <span data-t="dias">Días</span>
+        <div class="chips" id="dias"></div>
+      </div>
+      <div class="ajuste">
+        <span data-t="despertar">Despertar el equipo</span>
+        <button class="interruptor" id="despertar" role="switch" aria-checked="false"></button>
+      </div>
+      <p id="vista" class="nota numeros"></p>
+      <p id="historial" class="nota"></p>
+
+      <h2 data-t="restablecer">Restablecer</h2>
+      <div class="ajuste">
+        <p class="nota" id="restablecer-ayuda" data-t="restablecerAyuda">Si algo deja de funcionar, vuelve a empezar desde cero.</p>
+        <button class="chip" id="restablecer" data-t="restablecer">Restablecer</button>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
