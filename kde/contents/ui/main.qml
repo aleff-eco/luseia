@@ -587,12 +587,10 @@ PlasmoidItem {
                     Fila {
                         fuente: "chronometer"
                         titulo: root.t("Auto-inicio", "Auto-start")
-                        subtitulo: root.renovar.systemd === false ? root.t("Requiere systemd", "Requires systemd")
-                            : !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
+                        subtitulo: !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
                             : root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo)
                             : root.t("Sin inicios pendientes", "Nothing scheduled")
                         activo: root.renovar.activo === true
-                        enabled: root.renovar.systemd !== false
                         onCambiado: valor => root.cambiarRenovar({ activo: valor })
                     }
                 }

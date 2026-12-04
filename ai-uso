@@ -15,6 +15,10 @@ ESTADO = os.path.join(HOME, ".cache", "ai-uso-renovar.json")
 RECURSOS = os.path.join(HOME, ".cache", "ai-uso-recursos.json")
 PING = os.path.join(HOME, ".cache", "luse", "ping")
 UNIDADES = os.path.join(XDG_CONFIG, "systemd", "user")
+DEMONIO = os.path.join(HOME, ".cache", "luse", "demonio.pid")
+AUTOSTART = os.path.join(XDG_CONFIG, "autostart", "luse-renovar.desktop")
+MARCA_CRON = "# luse-renovar"
+DIAS = "LMXJVSD"
 MARGEN, VENTANA, HISTORIAL = 60, 5 * 3600, 20
 BASE = {"activo": False, "cuentas": {"Claude": True, "Codex": False}, "desde": 6, "hasta": 24,
         "dias": [0, 1, 2, 3, 4], "rutas": {}}
@@ -333,7 +337,139 @@ def renovar():
                 proximos.append(t)
         estado["proximo"] = min(proximos) if proximos else None
         guardar(ESTADO, estado)
-    armar(estado["proximo"])
+    if con_systemd():
+        armar(estado["proximo"])
+    return estado["proximo"]
+
+
+def con_systemd():
+    if not shutil.which("systemctl"):
+        return False
+    r = systemctl("show-environment")
+    return bool(r) and r.returncode == 0
+
+
+def demonio():
+    os.makedirs(os.path.dirname(DEMONIO), exist_ok=True)
+    candado = open(DEMONIO + ".lock", "a")
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    with open(DEMONIO, "w") as f:
+        f.write(str(os.getpid()))
+    while config()["activo"]:
+        proximo = renovar()
+        time.sleep(300 if proximo is None else min(300, max(5, proximo - time.time())))
+
+
+def cuando(ts):
+    es = IDIOMA.startswith("es")
+    dias = (datetime.fromtimestamp(ts).date() - datetime.now().date()).days
+    dia = ("hoy" if es else "today") if dias == 0 else ("mañana" if es else "tomorrow") if dias == 1 \
+        else datetime.fromtimestamp(ts).strftime("%a %d")
+    return f"{dia} {time.strftime('%H:%M', time.localtime(ts))}"
+
+
+def leer_dias(texto):
+    texto = texto.strip().upper()
+    if texto in ("TODOS", "ALL"):
+        return list(range(7))
+    indice = lambda x: int(x) if x.strip().isdigit() else DIAS.index(x.strip())
+    dias = set()
+    for parte in texto.split(","):
+        a, _, b = parte.partition("-")
+        dias.update(range(indice(a), indice(b or a) + 1))
+    if not dias or not all(0 <= d <= 6 for d in dias):
+        raise ValueError
+    return sorted(dias)
+
+
+def linger_apagado():
+    usuario = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    try:
+        r = subprocess.run(["loginctl", "show-user", usuario, "-p", "Linger", "--value"], capture_output=True,
+                           text=True, timeout=10)
+        return r.stdout.strip() == "no"
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def auto_inicio(args):
+    es = IDIOMA.startswith("es")
+    valor = lambda op: args[args.index(op) + 1] if op in args and args.index(op) + 1 < len(args) else None
+    cambios = {}
+    if {"on", "activar"} & set(args):
+        cambios["activo"] = True
+    if {"off", "desactivar"} & set(args):
+        cambios["activo"] = False
+    try:
+        if valor("--desde") is not None:
+            cambios["desde"] = int(valor("--desde").split(":")[0])
+        if valor("--hasta") is not None:
+            h = valor("--hasta").lower()
+            cambios["hasta"] = 24 if h in ("todo", "all", "24") else int(h.split(":")[0])
+        if valor("--dias") is not None:
+            cambios["dias"] = leer_dias(valor("--dias"))
+        if valor("--cuentas") is not None:
+            elegidas = {c.strip().capitalize() for c in valor("--cuentas").split(",")}
+            cambios["cuentas"] = {n: n in elegidas for n in CLI}
+    except (ValueError, IndexError):
+        print("Uso: ai-uso auto-inicio [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
+              "[--cuentas claude,codex]" if es else "Usage: ai-uso auto-inicio [on|off] [--desde 6] "
+              "[--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]", file=sys.stderr)
+        return 2
+    e = renovar_config(json.dumps(cambios)) if cambios else renovar_estado()
+    for clave in ("desde", "hasta", "dias"):
+        if clave in cambios and cambios[clave] != e[clave]:
+            print(("Valor no aplicado: " if es else "Value not applied: ") + clave, file=sys.stderr)
+    if cambios.get("activo"):
+        time.sleep(2)
+        e = renovar_estado()
+    hasta = ("todo el día" if es else "all day") if e["hasta"] >= 24 else f"{e['hasta']:02d}:00"
+    lineas = [
+        f"Auto-inicio: {('activo' if es else 'on') if e['activo'] else ('inactivo' if es else 'off')}"
+        + (f" ({'systemd' if con_systemd() else ('proceso de usuario' if es else 'user process')})" if e["activo"] else ""),
+        f"{'Cuentas' if es else 'Accounts'}: {', '.join(n for n, v in e['cuentas'].items() if v) or '–'}",
+        f"{'Horario' if es else 'Schedule'}: {e['desde']:02d}:00 – {hasta} · {' '.join(DIAS[d] for d in e['dias']) or '–'}",
+        f"{'Ventanas' if es else 'Windows'}: " + " · ".join(
+            f"{time.strftime('%H:%M', time.localtime(a))}–{time.strftime('%H:%M', time.localtime(b))}" for a, b in e["vista"]),
+    ]
+    if e["activo"] and e.get("proximo"):
+        lineas.append(f"{'Próximo' if es else 'Next'}: {cuando(e['proximo'])}")
+    if e["historial"]:
+        u = e["historial"][-1]
+        lineas.append(f"{'Último' if es else 'Last'}: {'✓' if u['ok'] else '✗'} {u['cuenta']} {cuando(u['ts'])}"
+                      + (f" · {u['tokens']} tokens" if u.get("tokens") else "") + (f" · {u['error']}" if u.get("error") else ""))
+    print("\n".join(lineas))
+    if e["activo"] and con_systemd() and not os.environ.get("XDG_CURRENT_DESKTOP") and linger_apagado():
+        print("Para que funcione sin sesión abierta: loginctl enable-linger" if es
+              else "To keep it running without a login session: loginctl enable-linger")
+    return 0
+
+
+def detener_demonio():
+    try:
+        pid = int(open(DEMONIO).read())
+        if "--renovar-demonio" in open(f"/proc/{pid}/cmdline").read():
+            os.kill(pid, 15)
+    except (OSError, ValueError):
+        pass
+
+
+def cron(agregar):
+    if not shutil.which("crontab"):
+        return
+    try:
+        actual = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10).stdout
+        lineas = [l for l in actual.splitlines() if MARCA_CRON not in l]
+        if agregar:
+            lineas.append(f"@reboot {shlex.quote(os.path.abspath(sys.argv[0]))} --renovar-demonio {MARCA_CRON}")
+        nuevo = "".join(l + "\n" for l in lineas)
+        if nuevo != actual:
+            subprocess.run(["crontab", "-"], input=nuevo, text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def systemctl(*args):
@@ -371,6 +507,22 @@ def unidades():
 
 
 def activar(activo):
+    if not con_systemd():
+        detener_demonio()
+        cron(activo)
+        if not activo:
+            try:
+                os.remove(AUTOSTART)
+            except OSError:
+                pass
+            return
+        os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+        with open(AUTOSTART, "w") as f:
+            f.write(f'[Desktop Entry]\nType=Application\nName=LUSE auto-inicio\nExec="{os.path.abspath(sys.argv[0])}" '
+                    "--renovar-demonio\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n")
+        subprocess.Popen([os.path.abspath(sys.argv[0]), "--renovar-demonio"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return
     if activo:
         os.makedirs(UNIDADES, exist_ok=True)
         for archivo, texto in unidades().items():
@@ -397,7 +549,6 @@ def renovar_estado():
                 if (hoy + timedelta(days=i)).weekday() in cfg["dias"]), hoy)
     return {**{k: cfg[k] for k in ("activo", "cuentas", "desde", "hasta", "dias")},
             "disponibles": [n for n in CLI if sesion_iniciada(n)],
-            "systemd": bool(shutil.which("systemctl") and shutil.which("systemd-run")),
             "proximo": estado.get("proximo") if cfg["activo"] else None,
             "vista": [[a.timestamp(), b.timestamp()] for a, b in vista(cfg, dia)],
             "historial": (estado.get("historial") or [])[-10:]}
@@ -524,8 +675,13 @@ def main():
 def ejecutar():
     if "--statusline" in sys.argv:
         return statusline()
+    if len(sys.argv) > 1 and sys.argv[1] in ("auto-inicio", "autoinicio"):
+        sys.exit(auto_inicio(sys.argv[2:]))
+    if "--renovar-demonio" in sys.argv:
+        return demonio()
     if "--renovar" in sys.argv:
-        return renovar()
+        renovar()
+        return
     if "--renovar-estado" in sys.argv:
         return print(json.dumps(renovar_estado()))
     if "--renovar-config" in sys.argv:
@@ -573,6 +729,10 @@ def uso():
     print(texto)
     if "-v" in sys.argv:
         print("\n".join(lineas))
+        e = renovar_estado()
+        if e["activo"]:
+            print("Auto-inicio: " + (f"{'próximo' if IDIOMA.startswith('es') else 'next'} {cuando(e['proximo'])}"
+                                     if e.get("proximo") else "–"))
 
 
 def consultar(red=True):

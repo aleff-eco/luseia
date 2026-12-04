@@ -73,7 +73,6 @@ const TEXTOS = {
         restablecer: 'Restablecer',
         confirmar: 'Confirmar',
         sinSesion: 'Sin sesión',
-        requiereSystemd: 'Requiere systemd',
         cliNoInstalada: 'CLI no instalada',
         iniciarSesionBoton: 'Iniciar sesión',
         instalar: 'Instalar',
@@ -135,7 +134,6 @@ const TEXTOS = {
         restablecer: 'Reset',
         confirmar: 'Confirm',
         sinSesion: 'Signed out',
-        requiereSystemd: 'Requires systemd',
         cliNoInstalada: 'CLI not installed',
         iniciarSesionBoton: 'Sign in',
         instalar: 'Install',
@@ -1094,9 +1092,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._renovarIcon.remove_style_class_name('ai-uso-accent');
         if (activo)
             this._renovarIcon.add_style_class_name('ai-uso-accent');
-        this._renovarButton.reactive = renovar.systemd !== false;
-        this._renovarButton.opacity = renovar.systemd === false ? 128 : 255;
-        this._renovarSubtitle.text = renovar.systemd === false ? T.requiereSystemd : !activo ? T.autoInicioResumen
+        this._renovarSubtitle.text = !activo ? T.autoInicioResumen
             : renovar.proximo ? T.proximo(formatWhen(renovar.proximo)) : T.sinPendientes;
 
         const disponibles = renovar.disponibles ?? [];

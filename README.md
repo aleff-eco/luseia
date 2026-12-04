@@ -36,14 +36,16 @@
 | Sistema | Uso | Auto-inicio | Close & Go | Configuración y recursos | Cómo aparece |
 |---|:-:|:-:|:-:|:-:|---|
 | **KDE Plasma 6** | ✅ | ✅ | ✅ | ✅ | Widget en el panel |
-| **GNOME 45–50** | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior |
+| **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
 | **Cinnamon y MATE** | ✅ | ✅ | ✅ | Terminal | Applet de comando |
 | **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | Terminal | Comando para el panel |
 | **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
 
-\* Close & Go ajusta automáticamente KDE, GNOME, XFCE, Cinnamon y MATE; en otros entornos bloquea la suspensión con `systemd-inhibit`.
+\* Close & Go ajusta automáticamente KDE, GNOME, XFCE, Cinnamon y MATE; en otros entornos bloquea la suspensión con `systemd-inhibit` o `elogind-inhibit`.
 
-Distros habituales: Ubuntu 24.04+, Kubuntu, Fedora, Debian 13, KDE neon, Linux Mint, Xubuntu y Arch Linux. Para Cinnamon, MATE, XFCE, Waybar, Polybar e i3 consulta [otros/README.md](otros/README.md).
+Funciona con o sin systemd (Alpine, Void, Gentoo con OpenRC, Devuan…) y también en servidores sin escritorio; consulta [Servidor](#servidor).
+
+Distros habituales: Ubuntu 22.04+, Kubuntu 25.04+, Fedora, Debian 12+ (GNOME), KDE neon, Linux Mint, Xubuntu y Arch Linux. Para Cinnamon, MATE, XFCE, Waybar, Polybar e i3 consulta [otros/README.md](otros/README.md).
 
 ## Instalación
 
@@ -56,9 +58,35 @@ git clone https://github.com/aleff-eco/luseia.git && bash luseia/install.sh
 - **KDE Plasma**: clic derecho en el panel → «Añadir widgets» → «LUSE».
 - **GNOME**: cierra sesión y vuelve a entrar. Si no aparece, ejecuta `gnome-extensions enable ai-uso@aleffeco`.
 
-Requisitos: Python 3.8 o posterior (probado en el CI con 3.8 y la última versión), systemd para Close & Go y el auto-inicio (sin systemd el panel lo indica y el resto funciona), y la CLI de `claude`, de `codex` o de ambas. Si una no tiene sesión, el panel ofrece el botón **Iniciar sesión**, que abre `claude auth login` o `codex login` en una terminal.
+Requisitos: Python 3.8 o posterior (probado en el CI con 3.8 y la última versión) y la CLI de `claude`, de `codex` o de ambas. systemd es opcional. Si una no tiene sesión, el panel ofrece el botón **Iniciar sesión**, que abre `claude auth login` o `codex login` en una terminal.
 
 Para actualizar, ejecuta `git pull` en el repositorio y vuelve a lanzar `bash install.sh`.
+
+### Servidor
+
+En un servidor sin escritorio, el mismo instalador detecta que no hay entorno gráfico (o úsalo con `bash install.sh --servidor`):
+
+- Instala `ai-uso`, `close-go` y la statusline de Claude Code.
+- Activa `loginctl enable-linger` para que el auto-inicio siga funcionando aunque cierres la sesión SSH.
+
+Después, todo se maneja desde la terminal:
+
+```console
+$ ai-uso -v
+Claude 37% · Codex 12%
+Claude: sesión 37% (reinicia 19:00) · semana 14%
+Codex: sesión 12% (reinicia 20:41) · semana 37%
+Auto-inicio: próximo hoy 19:00
+
+$ ai-uso auto-inicio on --desde 6 --dias L-V --cuentas claude,codex
+Auto-inicio: activo (systemd)
+Cuentas: Claude, Codex
+Horario: 06:00 – todo el día · L M X J V
+Ventanas: 06:00–11:00 · 11:00–16:00 · 16:00–21:00 · 21:00–02:00
+Próximo: mañana 06:00
+```
+
+No abre puertos ni interfaces web: todo pasa por la terminal.
 
 ### Windows
 
@@ -86,14 +114,14 @@ Cómo funciona:
 - Solo lo envía si no hay una ventana activa, un minuto después del reinicio y si el límite semanal no está agotado.
 - La ventana de Claude se redondea a la hora en punto, así que conviene elegir horas exactas; la de Codex empieza en el minuto exacto del ping.
 - Confirma el nuevo reinicio con la propia respuesta de la CLI, sin consultas extra, y reintenta a los 1, 2, 4… minutos si falla.
-- Se programa por evento: un timer de systemd de usuario se despierta solo a la hora exacta (unas pocas veces al día), más un respaldo cada hora. Apagado no consume nada.
+- Se programa por evento: un timer de systemd de usuario se despierta solo a la hora exacta (unas pocas veces al día), más un respaldo cada hora. Sin systemd usa un proceso ligero que duerme hasta la hora exacta y arranca con la sesión gráfica o con `cron` al reiniciar. Apagado no consume nada.
 - El equipo debe estar encendido a esa hora; Close & Go evita que se suspenda.
 
 ## Close & Go
 
 Activa el interruptor en el panel (o `close-go on`) y cierra la tapa: la pantalla se apaga, pero la laptop no se suspende y tus agentes siguen trabajando. Mientras está activo, el panel muestra un icono de laptop.
 
-- En Linux bloquea la suspensión con `systemd-inhibit` y ajusta temporalmente el gestor de energía de KDE, XFCE, Cinnamon o MATE para que la tapa solo apague la pantalla.
+- En Linux bloquea la suspensión con `systemd-inhibit` (o `elogind-inhibit` sin systemd) y ajusta temporalmente el gestor de energía de KDE, XFCE, Cinnamon o MATE para que la tapa solo apague la pantalla.
 - Con la tapa cerrada y sin cargador pasa al perfil de ahorro de energía; al abrir la tapa o conectar el cargador vuelve a tu perfil.
 - En Windows cambia la acción de la tapa a «No hacer nada» con `powercfg` y mantiene el equipo despierto.
 - Al desactivarlo restaura tu configuración. Se apaga solo si la batería baja al 10% sin cargador y no se mantiene tras reiniciar.
@@ -131,8 +159,9 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `ai-uso --json` | Datos en JSON |
 | `ai-uso --waybar` · `--genmon` | Formato para Waybar o el Monitor genérico de XFCE |
 | `ai-uso --forzar` | Vuelve a consultar si el último dato tiene más de 1 minuto |
-| `ai-uso --renovar-config '{"activo": true, "desde": 6, "dias": [0,1,2,3,4]}'` | Configura el auto-inicio (días de 0, lunes, a 6, domingo) |
-| `ai-uso --renovar-estado` | Configuración, próximo inicio, ventanas e historial |
+| `ai-uso auto-inicio` | Estado del auto-inicio: cuentas, horario, ventanas, próximo inicio y último ping |
+| `ai-uso auto-inicio on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el auto-inicio; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
+| `ai-uso --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
 | `ai-uso --recursos` | Consumo de LUSE en la última hora |
 | `ai-uso --restablecer` | Vuelve a los valores de fábrica |
 | `close-go on` · `off` · `estado` | Activa, desactiva o consulta Close & Go |
