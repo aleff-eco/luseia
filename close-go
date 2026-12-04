@@ -4,8 +4,8 @@ set -euo pipefail
 YO="$(readlink -f "$0")"
 UNIDAD=close-go
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
-RESPALDO="$CONFIG/luseia/tapa.bak"
-PERFIL="$CONFIG/luseia/perfil.bak"
+RESPALDO="$CONFIG/luse/tapa.bak"
+PERFIL="$CONFIG/luse/perfil.bak"
 BATERIA_MINIMA=10
 KDE_PERFILES=(AC Battery LowBattery)
 XFCE_CLAVES=(lid-action-on-ac lid-action-on-battery inactivity-on-ac inactivity-on-battery)

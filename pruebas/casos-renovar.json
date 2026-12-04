@@ -1,0 +1,26 @@
+{
+  "siguiente": [
+    {"nombre": "antes del inicio", "config": "laboral", "ahora": "2026-12-04T05:30:00", "espera": "2026-12-04T06:00:00"},
+    {"nombre": "a la hora de inicio", "config": "laboral", "ahora": "2026-12-04T06:00:00", "espera": "2026-12-04T06:00:00"},
+    {"nombre": "ventana activa", "config": "laboral", "ahora": "2026-12-04T08:00:00", "reinicio": "2026-12-04T11:00:00", "espera": "2026-12-04T11:01:00"},
+    {"nombre": "dentro del margen tras reiniciar", "config": "laboral", "ahora": "2026-12-04T11:00:30", "reinicio": "2026-12-04T11:00:00", "espera": "2026-12-04T11:01:00"},
+    {"nombre": "reinicio ya pasado", "config": "laboral", "ahora": "2026-12-04T11:05:00", "reinicio": "2026-12-04T11:00:00", "espera": "2026-12-04T11:05:00"},
+    {"nombre": "dia excluido", "config": "laboral", "ahora": "2026-12-05T10:00:00", "espera": "2026-12-07T06:00:00"},
+    {"nombre": "reinicio cae en fin de semana", "config": "laboral", "ahora": "2026-12-04T23:00:00", "reinicio": "2026-12-05T02:00:00", "espera": "2026-12-07T06:00:00"},
+    {"nombre": "despues de hasta", "config": "horario", "ahora": "2026-12-04T18:30:00", "espera": "2026-12-05T06:00:00"},
+    {"nombre": "reinicio antes de hasta", "config": "horario", "ahora": "2026-12-04T13:00:00", "reinicio": "2026-12-04T17:00:00", "espera": "2026-12-04T17:01:00"},
+    {"nombre": "reinicio justo en hasta", "config": "horario", "ahora": "2026-12-04T14:00:00", "reinicio": "2026-12-04T18:00:00", "espera": "2026-12-05T06:00:00"},
+    {"nombre": "semana agotada", "config": "horario", "ahora": "2026-12-04T10:00:00", "semana_hasta": "2026-12-06T09:00:00", "espera": "2026-12-06T09:01:00"},
+    {"nombre": "reintento pendiente", "config": "horario", "ahora": "2026-12-04T10:00:00", "reintentar": "2026-12-04T10:02:00", "espera": "2026-12-04T10:02:00"},
+    {"nombre": "sin dias", "config": "nunca", "ahora": "2026-12-04T10:00:00", "espera": null}
+  ],
+  "vista": [
+    {"config": "laboral", "dia": "2026-12-07", "ventanas": [["06:00", "11:00"], ["11:00", "16:00"], ["16:00", "21:00"], ["21:00", "02:00"]]},
+    {"config": "horario", "dia": "2026-12-07", "ventanas": [["06:00", "11:00"], ["11:00", "16:00"], ["16:00", "21:00"]]}
+  ],
+  "configs": {
+    "laboral": {"desde": 6, "hasta": 24, "dias": [0, 1, 2, 3, 4]},
+    "horario": {"desde": 6, "hasta": 18, "dias": [0, 1, 2, 3, 4, 5, 6]},
+    "nunca": {"desde": 6, "hasta": 24, "dias": []}
+  }
+}

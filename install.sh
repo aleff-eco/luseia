@@ -48,13 +48,20 @@ os.replace(tmp, ruta)
 PY
 }
 
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ -d "$CFG/luseia" ] && [ ! -e "$CFG/luse" ]; then mv "$CFG/luseia" "$CFG/luse"; fi
+rm -rf "$HOME/.cache/luseia"
+
 if [ "${1:-}" = "--desinstalar" ]; then
   [ -x "$BIN/close-go" ] && "$BIN/close-go" off >/dev/null || true
+  [ -x "$BIN/ai-uso" ] && "$BIN/ai-uso" --renovar-config '{"activo": false}' >/dev/null || true
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/luse-renovar.{service,timer} "${XDG_CONFIG_HOME:-$HOME/.config}/luse/renovar.json"
+  systemctl --user daemon-reload 2>/dev/null || true
   statusline off || true
   command -v kpackagetool6 >/dev/null && kpackagetool6 -t Plasma/Applet -r com.aleffeco.aiuso 2>/dev/null || true
   command -v gnome-extensions >/dev/null && gnome-extensions disable ai-uso@aleffeco 2>/dev/null || true
-  rm -rf "$BIN/ai-uso" "$BIN/close-go" "$DATOS/ai-uso" "$GNOME_EXT" "$HOME"/.cache/ai-uso*
-  t "Luseia desinstalado" "Luseia uninstalled"; exit 0
+  rm -rf "$BIN/ai-uso" "$BIN/close-go" "$DATOS/ai-uso" "$GNOME_EXT" "$HOME"/.cache/ai-uso* "$HOME/.cache/luse"
+  t "LUSE desinstalado" "LUSE uninstalled"; exit 0
 fi
 
 command -v python3 >/dev/null || { t "Falta python3" "python3 is required" >&2; exit 1; }
@@ -63,6 +70,7 @@ install -m 755 "$R/ai-uso" "$BIN/ai-uso"
 install -m 755 "$R/close-go" "$BIN/close-go"
 cp "$R"/iconos/*.svg "$DATOS/ai-uso/iconos/"
 statusline on || true
+"$BIN/ai-uso" --renovar-config '{}' >/dev/null || true
 echo "ai-uso → $("$BIN/ai-uso" || echo –)"
 
 case "$escritorio" in
@@ -72,7 +80,7 @@ case "$escritorio" in
     else
       kpackagetool6 -t Plasma/Applet -i "$R/kde" >/dev/null
     fi
-    t "KDE: clic derecho en el panel → Añadir widgets → «Luseia»" "KDE: right-click the panel → Add Widgets → \"Luseia\"" ;;
+    t "KDE: clic derecho en el panel → Añadir widgets → «LUSE»" "KDE: right-click the panel → Add Widgets → \"LUSE\"" ;;
   *GNOME*|*Unity*)
     rm -rf "$GNOME_EXT"; mkdir -p "$GNOME_EXT"
     cp -r "$R"/gnome/* "$GNOME_EXT/"
