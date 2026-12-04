@@ -45,6 +45,21 @@ tapa_cerrada() {
   [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed 2>/dev/null)" = "b true" ]
 }
 
+pantalla_externa() {
+  local f
+  for f in /sys/class/drm/card*-*/status; do
+    case "${f%/status}" in *eDP*|*LVDS*|*DSI*) continue ;; esac
+    [ "$(cat "$f" 2>/dev/null)" = connected ] && return 0
+  done
+  return 1
+}
+
+pantalla_gnome() {
+  [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] || return 0
+  busctl --user set-property org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig \
+    org.gnome.Mutter.DisplayConfig PowerSaveMode i "$1" 2>/dev/null || true
+}
+
 en_bateria() { grep -qx Discharging /sys/class/power_supply/BAT*/status 2>/dev/null; }
 
 ahorrar() {
@@ -168,8 +183,14 @@ case "${1:-estado}" in
     exec "${envoltura[@]}" "$inhibir" --what=sleep:handle-lid-switch --mode=block \
       --who="Close & Go" --why="$POR_QUE" "$YO" vigilar ;;
   vigilar)
+    apagada=0
     while sleep 5; do
       if [ "$(bateria)" -le "$BATERIA_MINIMA" ]; then exit 0; fi
+      if tapa_cerrada; then
+        if [ "$apagada" = 0 ] && ! pantalla_externa; then pantalla_gnome 3; apagada=1; fi
+      elif [ "$apagada" = 1 ]; then
+        pantalla_gnome 0; apagada=0
+      fi
       if tapa_cerrada && en_bateria; then
         [ -f "$PERFIL" ] || ahorrar
       else
