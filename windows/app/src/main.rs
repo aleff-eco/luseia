@@ -217,6 +217,40 @@ async fn restablecer(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
+fn cuentas() -> Value {
+    let cfg = renovar::config();
+    json!(renovar::SERVICIOS
+        .iter()
+        .map(|n| (n.to_string(), json!({"sesion": uso::sesion_iniciada(n), "cli": luse_core::ping::binario(n, &cfg).is_some()})))
+        .collect::<serde_json::Map<String, Value>>())
+}
+
+#[tauri::command]
+fn iniciar_sesion(servicio: String) -> Result<(), String> {
+    if !renovar::SERVICIOS.contains(&servicio.as_str()) {
+        return Err("servicio".into());
+    }
+    luse_core::ping::iniciar_sesion(&servicio, &renovar::config())
+}
+
+#[tauri::command]
+fn instalar(servicio: String) -> Result<(), String> {
+    let (_, url) = luse_core::ping::INSTALAR.iter().find(|(n, _)| *n == servicio).ok_or("servicio")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = url;
+    Ok(())
+}
+
+#[tauri::command]
 fn preferencias(app: AppHandle) -> Value {
     let mut p = preferencias_guardadas();
     p["inicio"] = json!(app.autolaunch().is_enabled().unwrap_or(false));
@@ -277,6 +311,9 @@ fn main() {
             preferencias,
             guardar_preferencias,
             restablecer,
+            cuentas,
+            iniciar_sesion,
+            instalar,
             ajustar_alto,
             salir
         ])

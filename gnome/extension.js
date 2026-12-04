@@ -72,6 +72,11 @@ const TEXTOS = {
         recursos: 'Recursos',
         restablecer: 'Restablecer',
         confirmar: 'Confirmar',
+        sinSesion: 'Sin sesión',
+        requiereSystemd: 'Requiere systemd',
+        cliNoInstalada: 'CLI no instalada',
+        iniciarSesionBoton: 'Iniciar sesión',
+        instalar: 'Instalar',
         restablecerAyuda: 'Si algo deja de funcionar, vuelve a empezar desde cero.',
         restablecerAviso: 'Se apagan Close & Go y el auto-inicio, se borra la caché y todo vuelve a los valores de fábrica.',
         restar: 'Restar una hora',
@@ -129,6 +134,11 @@ const TEXTOS = {
         recursos: 'Resources',
         restablecer: 'Reset',
         confirmar: 'Confirm',
+        sinSesion: 'Signed out',
+        requiereSystemd: 'Requires systemd',
+        cliNoInstalada: 'CLI not installed',
+        iniciarSesionBoton: 'Sign in',
+        instalar: 'Install',
         restablecerAyuda: 'If something stops working, start over from scratch.',
         restablecerAviso: 'Close & Go and auto-start turn off, the cache is cleared and everything returns to defaults.',
         restar: 'One hour earlier',
@@ -136,6 +146,10 @@ const TEXTOS = {
     },
 };
 const T = TEXTOS[GLib.get_language_names()[0]?.startsWith('es') ? 'es' : 'en'];
+const INSTALAR = {
+    Claude: 'https://docs.anthropic.com/en/docs/claude-code/setup',
+    Codex: 'https://github.com/openai/codex',
+};
 const LIMITS = [
     [T.sesion, 'sesion', 'reinicio'],
     [T.semana, 'semana', 'reinicio_semana'],
@@ -251,6 +265,8 @@ class UsageIndicator extends PanelMenu.Button {
         this._closeGoVerifyTimeoutId = 0;
         this._renovarTimeoutId = 0;
         this._resetTimeoutId = 0;
+        this._loginTimeoutId = 0;
+        this._cuentas = {};
         this._sampleTimeoutId = 0;
         this._extraProcesses = new Set();
         this._renovar = {};
@@ -327,6 +343,10 @@ class UsageIndicator extends PanelMenu.Button {
             Codex: {panel: this._codex, menu: this._codexMenu},
         };
         this._createEmptyState();
+        this._loginRows = {
+            Claude: this._createLoginRow(T.claude, claudeIcon),
+            Codex: this._createLoginRow(T.codex, codexIcon),
+        };
         this._createCloseGo(closeGoIcon);
         this._createRenovar();
         this._createResources();
@@ -661,6 +681,77 @@ class UsageIndicator extends PanelMenu.Button {
         actor.add_child(labels);
         actor.add_child(track);
         return {actor, value, reset, bar};
+    }
+
+    _createLoginRow(name, gicon) {
+        const item = this._createStaticItem('ai-uso-service-item');
+        const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-service-top'});
+        const logo = new St.Icon({gicon, icon_size: MENU_INDICATOR_SIZE, y_align: Clutter.ActorAlign.CENTER});
+        logo.opacity = 128;
+        const identity = new St.BoxLayout({
+            vertical: true,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-identity',
+        });
+        identity.add_child(new St.Label({text: name, style_class: 'ai-uso-service-name'}));
+        const status = new St.Label({text: T.sinSesion, style_class: 'ai-uso-status'});
+        status.opacity = 178;
+        identity.add_child(status);
+        const button = new St.Button({
+            label: T.iniciarSesionBoton,
+            can_focus: true,
+            reactive: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-chip ai-uso-chip-wide',
+        });
+        this._connect(button, 'clicked', () => this._login(name));
+        row.add_child(logo);
+        row.add_child(identity);
+        row.add_child(button);
+        item.add_child(row);
+        item.visible = false;
+        return {item, status, button};
+    }
+
+    _login(name) {
+        if (this._cuentas[name]?.cli !== true) {
+            Gio.AppInfo.launch_default_for_uri(INSTALAR[name], null);
+            this.menu.close();
+            return;
+        }
+        this._aiUso(['--iniciar-sesion', name], () => {});
+        this.menu.close();
+        if (this._loginTimeoutId)
+            GLib.Source.remove(this._loginTimeoutId);
+        let attempts = 0;
+        this._loginTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
+            this._loadCuentas();
+            if (++attempts < 20 && this._cuentas[name]?.sesion !== true)
+                return GLib.SOURCE_CONTINUE;
+            this._loginTimeoutId = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _loadCuentas() {
+        this._aiUso(['--cuentas'], data => {
+            this._cuentas = data;
+            if (Object.entries(data).some(([name, info]) => info.sesion && !this._serviceOrder.includes(name)))
+                this.refresh(true);
+            this._syncServiceActors();
+        });
+    }
+
+    _syncLogin() {
+        for (const [name, row] of Object.entries(this._loginRows ?? {})) {
+            const info = this._cuentas[name];
+            row.item.visible = Boolean(info) && !info.sesion && !this._serviceOrder.includes(name) && !this._settingsOpen;
+            if (info) {
+                row.status.text = info.cli ? T.sinSesion : T.cliNoInstalada;
+                row.button.label = info.cli ? T.iniciarSesionBoton : T.instalar;
+            }
+        }
     }
 
     _createSwitchRow({gicon = null, iconName = null, title, subtitle, accessibleName, onClick}) {
@@ -1003,7 +1094,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._renovarIcon.remove_style_class_name('ai-uso-accent');
         if (activo)
             this._renovarIcon.add_style_class_name('ai-uso-accent');
-        this._renovarSubtitle.text = !activo ? T.autoInicioResumen
+        this._renovarButton.reactive = renovar.systemd !== false;
+        this._renovarButton.opacity = renovar.systemd === false ? 128 : 255;
+        this._renovarSubtitle.text = renovar.systemd === false ? T.requiereSystemd : !activo ? T.autoInicioResumen
             : renovar.proximo ? T.proximo(formatWhen(renovar.proximo)) : T.sinPendientes;
 
         const disponibles = renovar.disponibles ?? [];
@@ -1070,6 +1163,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _loadExtras() {
+        this._loadCuentas();
         this._aiUso(['--renovar-estado'], data => {
             this._renovar = data;
             this._syncRenovar();
@@ -1308,7 +1402,9 @@ class UsageIndicator extends PanelMenu.Button {
         }
 
         const empty = this._serviceOrder.length === 0;
-        this._emptyItem.visible = empty && !this._settingsOpen;
+        this._emptyItem.visible = empty && !this._settingsOpen &&
+            !Object.values(this._cuentas ?? {}).some(info => !info.sesion);
+        this._syncLogin();
         this._panelEmpty.visible = empty && !this._closeGo;
         for (const [index, name] of this._serviceOrder.entries()) {
             const service = this._services[name];
@@ -1595,6 +1691,10 @@ class UsageIndicator extends PanelMenu.Button {
         if (this._resetTimeoutId) {
             GLib.Source.remove(this._resetTimeoutId);
             this._resetTimeoutId = 0;
+        }
+        if (this._loginTimeoutId) {
+            GLib.Source.remove(this._loginTimeoutId);
+            this._loginTimeoutId = 0;
         }
         this._stopSampling();
         this._gpuProcess?.force_exit();

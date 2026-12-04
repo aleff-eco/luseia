@@ -9,6 +9,7 @@ const TEXTOS = es ? {
     ahora: 'Ahora', hace: m => `Hace ${m} min`, sinConexion: 'Sin conexión', sinDatos: 'Sin datos',
     resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
+    sinSesion: 'Sin sesión', cliNoInstalada: 'CLI no instalada', iniciarSesion: 'Iniciar sesión', instalar: 'Instalar',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
@@ -16,6 +17,7 @@ const TEXTOS = es ? {
     ahora: 'Now', hace: m => `${m} min ago`, sinConexion: 'Offline', sinDatos: 'No data',
     resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+    sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
 };
 const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Auto-start', sistema: 'System',
@@ -26,7 +28,7 @@ const ETIQUETAS_EN = {
 };
 
 const $ = id => document.getElementById(id);
-const estado = {datos: {}, renovar: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false};
+const estado = {datos: {}, renovar: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false, cuentas: {}};
 
 const hora = h => `${String(h % 24).padStart(2, '0')}:00`;
 const reloj = ts => new Date(ts * 1000).toLocaleTimeString(navigator.language, {hour: '2-digit', minute: '2-digit', hour12: false});
@@ -80,7 +82,7 @@ function elemento(etiqueta, clase, texto) {
 function pintarServicios() {
     const contenedor = $('servicios');
     const nombres = Object.keys(estado.datos);
-    $('vacio').hidden = nombres.length > 0;
+    pintarAccesos();
     contenedor.replaceChildren(...nombres.map(nombre => {
         const d = estado.datos[nombre] || {};
         const tarjeta = elemento('div', `servicio${d.viejo ? ' viejo' : ''}`);
@@ -105,6 +107,42 @@ function pintarServicios() {
         return tarjeta;
     }));
     ajustarAlto();
+}
+
+function pintarAccesos() {
+    const faltan = Object.entries(estado.cuentas).filter(([n, c]) => !c.sesion && !(n in estado.datos));
+    $('vacio').hidden = Object.keys(estado.datos).length > 0 || faltan.length > 0;
+    $('accesos').replaceChildren(...faltan.map(([nombre, c]) => {
+        const fila = elemento('div', 'servicio-cabecera acceso');
+        const logo = elemento('span', 'logo');
+        logo.innerHTML = estado.logos[nombre] || '';
+        const titulo = elemento('div', 'servicio-nombre');
+        titulo.append(elemento('strong', '', nombre), elemento('small', '', c.cli ? TEXTOS.sinSesion : TEXTOS.cliNoInstalada));
+        const boton = elemento('button', 'chip', c.cli ? TEXTOS.iniciarSesion : TEXTOS.instalar);
+        boton.onclick = () => c.cli ? iniciarSesion(nombre) : invoke('instalar', {servicio: nombre});
+        fila.append(logo, titulo, boton);
+        return fila;
+    }));
+    ajustarAlto();
+}
+
+async function cargarCuentas() {
+    estado.cuentas = await invoke('cuentas');
+    if (Object.entries(estado.cuentas).some(([n, c]) => c.sesion && !(n in estado.datos)))
+        refrescar(true);
+    pintarAccesos();
+}
+
+let revisando = 0;
+async function iniciarSesion(nombre) {
+    await invoke('iniciar_sesion', {servicio: nombre});
+    clearInterval(revisando);
+    let veces = 0;
+    revisando = setInterval(async () => {
+        await cargarCuentas();
+        if (++veces >= 20 || estado.cuentas[nombre]?.sesion)
+            clearInterval(revisando);
+    }, 15000);
 }
 
 function interruptor(id, activo) {
@@ -263,6 +301,7 @@ async function alMostrar() {
     pintarRenovar();
     refrescar(false);
     muestrear();
+    cargarCuentas();
 }
 
 async function iniciar() {

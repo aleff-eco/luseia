@@ -16,6 +16,9 @@ PlasmoidItem {
     property bool ajustes: false
     property var renovar: ({})
     property var propio: ({})
+    property var cuentas: ({})
+    readonly property var sinSesion: Object.keys(cuentas).filter(n => !cuentas[n].sesion && servicios.indexOf(n) < 0)
+    readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
     readonly property bool circulo: Plasmoid.configuration.circulo
     readonly property bool libre: Plasmoid.configuration.libre
@@ -59,7 +62,7 @@ PlasmoidItem {
     }
     function cambiarRenovar(cambios) {
         renovar = Object.assign({}, renovar, cambios)
-        ai("--renovar-config '" + JSON.stringify(cambios) + "'")
+        ai("--renovar-config '" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'")
         releer.restart()
     }
     function hora(h) { return (h % 24 < 10 ? "0" : "") + h % 24 + ":00" }
@@ -112,6 +115,13 @@ PlasmoidItem {
         onNewData: (source, data) => {
             if (source.indexOf("close-go") >= 0) {
                 root.closeGo = (data["stdout"] || "").trim() === "activo"
+            } else if (source.indexOf("--cuentas") >= 0) {
+                try {
+                    root.cuentas = JSON.parse(data["stdout"])
+                    if (Object.keys(root.cuentas).some(n => root.cuentas[n].sesion && root.servicios.indexOf(n) < 0)) root.actualizar(true)
+                } catch (e) {}
+            } else if (source.indexOf("--iniciar-sesion") >= 0) {
+                revisarCuentas.restart()
             } else if (source.indexOf("--restablecer") >= 0) {
                 try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
                 root.actualizar(true)
@@ -138,7 +148,19 @@ PlasmoidItem {
     }
     Timer {
         interval: 30000; running: root.expanded; repeat: true; triggeredOnStart: true
-        onTriggered: { root.ai("--recursos"); root.ai("--renovar-estado") }
+        onTriggered: { root.ai("--recursos"); root.ai("--renovar-estado"); root.ai("--cuentas") }
+    }
+    Timer {
+        id: revisarCuentas
+        interval: 15000
+        repeat: true
+        running: false
+        property int veces: 0
+        onRunningChanged: if (running) veces = 0
+        onTriggered: {
+            root.ai("--cuentas")
+            if (++veces >= 20 || root.sinSesion.length === 0) stop()
+        }
     }
     Timer {
         id: releer
@@ -439,7 +461,7 @@ PlasmoidItem {
                 spacing: Kirigami.Units.largeSpacing * 2
 
                 PlasmaComponents.Label {
-                    visible: root.servicios.length === 0
+                    visible: root.servicios.length === 0 && root.sinSesion.length === 0
                     text: root.t("Inicia sesión en Claude Code o Codex para ver tu uso", "Sign in to Claude Code or Codex to see your usage")
                     wrapMode: Text.WordWrap
                     opacity: 0.7
@@ -517,6 +539,41 @@ PlasmoidItem {
                     }
                 }
 
+                Repeater {
+                    model: root.sinSesion
+                    RowLayout {
+                        id: acceso
+                        required property string modelData
+                        readonly property bool cli: (root.cuentas[modelData] || {}).cli === true
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.largeSpacing
+                        Logo {
+                            servicio: acceso.modelData
+                            opacity: 0.5
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                        }
+                        ColumnLayout {
+                            spacing: 0
+                            Layout.fillWidth: true
+                            PlasmaComponents.Label {
+                                text: acceso.modelData
+                                font.weight: Font.DemiBold
+                            }
+                            PlasmaComponents.Label {
+                                text: acceso.cli ? root.t("Sin sesión", "Signed out") : root.t("CLI no instalada", "CLI not installed")
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.7
+                            }
+                        }
+                        PlasmaComponents.Button {
+                            text: acceso.cli ? root.t("Iniciar sesión", "Sign in") : root.t("Instalar", "Install")
+                            icon.name: acceso.cli ? "go-next-symbolic" : "download-symbolic"
+                            onClicked: acceso.cli ? root.ai("--iniciar-sesion " + acceso.modelData) : Qt.openUrlExternally(root.instalar[acceso.modelData])
+                        }
+                    }
+                }
+
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.largeSpacing
@@ -530,10 +587,12 @@ PlasmoidItem {
                     Fila {
                         fuente: "chronometer"
                         titulo: root.t("Auto-inicio", "Auto-start")
-                        subtitulo: !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
+                        subtitulo: root.renovar.systemd === false ? root.t("Requiere systemd", "Requires systemd")
+                            : !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
                             : root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo)
                             : root.t("Sin inicios pendientes", "Nothing scheduled")
                         activo: root.renovar.activo === true
+                        enabled: root.renovar.systemd !== false
                         onCambiado: valor => root.cambiarRenovar({ activo: valor })
                     }
                 }
@@ -728,6 +787,7 @@ PlasmoidItem {
                 PlasmaComponents.Label {
                     readonly property var e: (root.renovar.historial || []).slice(-1)[0]
                     visible: !!e
+                    textFormat: Text.PlainText
                     text: !e ? "" : (e.ok ? "✓ " : "✗ ") + e.cuenta + " · " + root.cuando(e.ts)
                         + (e.ok && e.tokens ? " · " + e.tokens + " tokens" : "") + (!e.ok && e.error ? " · " + e.error : "")
                     font: Kirigami.Theme.smallFont

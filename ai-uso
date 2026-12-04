@@ -397,6 +397,7 @@ def renovar_estado():
                 if (hoy + timedelta(days=i)).weekday() in cfg["dias"]), hoy)
     return {**{k: cfg[k] for k in ("activo", "cuentas", "desde", "hasta", "dias")},
             "disponibles": [n for n in CLI if sesion_iniciada(n)],
+            "systemd": bool(shutil.which("systemctl") and shutil.which("systemd-run")),
             "proximo": estado.get("proximo") if cfg["activo"] else None,
             "vista": [[a.timestamp(), b.timestamp()] for a, b in vista(cfg, dia)],
             "historial": (estado.get("historial") or [])[-10:]}
@@ -414,6 +415,37 @@ def renovar_config(texto):
     if cfg != previo or cfg["activo"]:
         activar(cfg["activo"])
     return renovar_estado()
+
+
+LOGIN = {"Claude": ["auth", "login"], "Codex": ["login"]}
+TERMINALES = (("KDE", ["konsole", "-e"]), ("GNOME", ["kgx", "--"]), ("GNOME", ["gnome-terminal", "--"]),
+              ("GNOME", ["ptyxis", "--"]), ("XFCE", ["xfce4-terminal", "-x"]), ("MATE", ["mate-terminal", "-x"]),
+              ("", ["xdg-terminal-exec"]), ("", ["x-terminal-emulator", "-e"]), ("", ["konsole", "-e"]),
+              ("", ["gnome-terminal", "--"]), ("", ["kitty"]), ("", ["alacritty", "-e"]), ("", ["foot"]),
+              ("", ["wezterm", "start", "--"]), ("", ["xterm", "-e"]))
+
+
+def cuentas():
+    cfg = config()
+    return {n: {"sesion": sesion_iniciada(n), "cli": bool(binario(n, cfg))} for n in CLI}
+
+
+def iniciar_sesion(nombre):
+    ruta = binario(nombre, config()) if nombre in CLI else None
+    if not ruta:
+        return {"ok": False, "error": "cli"}
+    escritorio = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    for clave, terminal in TERMINALES:
+        if clave in escritorio and shutil.which(terminal[0]):
+            break
+    else:
+        return {"ok": False, "error": "terminal"}
+    espera = "Pulsa Enter para cerrar" if IDIOMA.startswith("es") else "Press Enter to close"
+    guion = " ".join(shlex.quote(a) for a in [ruta, *LOGIN[nombre]]) + f"; echo; printf '%s' {shlex.quote(espera)}; read _"
+    env = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(ruta), os.environ.get("PATH", "")] + RUTAS_EXTRA)}
+    subprocess.Popen([*terminal, "sh", "-c", guion], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True}
 
 
 def restablecer():
@@ -499,6 +531,11 @@ def ejecutar():
     if "--renovar-config" in sys.argv:
         i = sys.argv.index("--renovar-config")
         return print(json.dumps(renovar_config(sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}")))
+    if "--cuentas" in sys.argv:
+        return print(json.dumps(cuentas()))
+    if "--iniciar-sesion" in sys.argv:
+        i = sys.argv.index("--iniciar-sesion")
+        return print(json.dumps(iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")))
     if "--restablecer" in sys.argv:
         return print(json.dumps(restablecer()))
     if "--recursos" in sys.argv:

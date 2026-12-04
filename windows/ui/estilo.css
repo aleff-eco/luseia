@@ -76,7 +76,10 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .pagina { display: flex; flex-direction: column; gap: 14px; animation: entrar var(--duracion) ease-out; }
 @keyframes entrar { from { opacity: 0; transform: translateY(4px); } }
 
-#servicios { display: flex; flex-direction: column; gap: 18px; }
+#servicios, #accesos { display: flex; flex-direction: column; gap: 18px; }
+#accesos:empty { display: none; }
+.acceso .logo { opacity: 0.5; }
+.acceso .chip { flex: none; padding: 0 12px; }
 
 .servicio { display: flex; flex-direction: column; gap: 10px; }
 .servicio-cabecera { display: flex; align-items: center; gap: 12px; }

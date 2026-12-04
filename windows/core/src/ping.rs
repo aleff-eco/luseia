@@ -46,6 +46,30 @@ const CODEX_SIN: [&str; 21] = [
     "mentions_v2", "sleep_tool", "collaboration_modes", "guardian_approval", "remote_plugin", "realtime_conversation",
 ];
 
+#[cfg(windows)]
+pub fn iniciar_sesion(nombre: &str, cfg: &Config) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let ruta = binario(nombre, cfg).ok_or("cli")?;
+    let args = if nombre == "Claude" { "auth login" } else { "login" };
+    let ruta = ruta.to_string_lossy().replace('\'', "''");
+    Command::new("cmd")
+        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -Command \"& '{ruta}' {args}\""))
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn iniciar_sesion(_nombre: &str, _cfg: &Config) -> Result<(), String> {
+    Err("en Linux el inicio de sesión lo abre ai-uso".into())
+}
+
+pub const INSTALAR: [(&str, &str); 2] = [
+    ("Claude", "https://docs.anthropic.com/en/docs/claude-code/setup"),
+    ("Codex", "https://github.com/openai/codex"),
+];
+
 pub fn binario(nombre: &str, cfg: &Config) -> Option<PathBuf> {
     if let Some(ruta) = cfg.rutas.get(nombre).map(PathBuf::from).filter(|r| r.is_file()) {
         return Some(ruta);
