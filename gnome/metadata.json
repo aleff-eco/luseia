@@ -1,6 +1,6 @@
 {
   "uuid": "ai-uso@aleffeco",
-  "name": "Luseia",
+  "name": "LUSE",
   "shell-version": [
     "45",
     "46",
@@ -10,5 +10,6 @@
     "50"
   ],
   "description": "Uso de Claude Code y Codex en el panel",
-  "url": "https://github.com/aleff-eco/luseia"
+  "url": "https://github.com/aleff-eco/luseia",
+  "version-name": "1.1.0"
 }

@@ -23,7 +23,7 @@
 }
 
 .ai-uso-menu {
-    width: 17em;
+    width: 21em;
 }
 
 .ai-uso-static-item {
@@ -196,5 +196,104 @@
 }
 
 .ai-uso-bar-fill.ai-uso-critical {
+    background-color: #ed333b;
+}
+
+.ai-uso-resources-item {
+    padding: 4px 16px 14px;
+}
+
+.ai-uso-resources {
+    spacing: 4px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(127, 127, 127, 0.18);
+}
+
+.ai-uso-resource-row {
+    spacing: 12px;
+}
+
+.ai-uso-data {
+    font-size: 0.82em;
+    font-feature-settings: "tnum";
+}
+
+.ai-uso-data-name {
+    min-width: 4.4em;
+}
+
+.ai-uso-data-cpu,
+.ai-uso-data-gpu {
+    min-width: 3.6em;
+}
+
+.ai-uso-data-ram {
+    min-width: 6.8em;
+}
+
+.ai-uso-settings-item {
+    padding: 0 16px 16px;
+}
+
+.ai-uso-settings {
+    spacing: 10px;
+}
+
+.ai-uso-section {
+    font-size: 0.82em;
+    font-weight: 600;
+    padding-top: 6px;
+}
+
+.ai-uso-note {
+    font-size: 0.82em;
+}
+
+.ai-uso-setting-row,
+.ai-uso-stepper {
+    spacing: 8px;
+}
+
+.ai-uso-chips {
+    spacing: 4px;
+}
+
+.ai-uso-chip {
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 99px;
+    font-size: 0.82em;
+    background-color: rgba(127, 127, 127, 0.14);
+}
+
+.ai-uso-chip-wide {
+    padding: 0 10px;
+}
+
+.ai-uso-chip:hover,
+.ai-uso-chip:focus {
+    background-color: rgba(127, 127, 127, 0.24);
+}
+
+.ai-uso-chip-active,
+.ai-uso-chip-active:hover,
+.ai-uso-chip-active:focus {
+    font-weight: 600;
+    color: #ffffff;
+    background-color: #3584e4;
+    background-color: -st-accent-color;
+}
+
+.ai-uso-stepper-value {
+    min-width: 5.6em;
+    text-align: center;
+}
+
+.ai-uso-reset-confirm,
+.ai-uso-reset-confirm:hover,
+.ai-uso-reset-confirm:focus {
+    font-weight: 600;
+    color: #ffffff;
     background-color: #ed333b;
 }
