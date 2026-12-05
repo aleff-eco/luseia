@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="96" alt="Logo de LUSE"></p>
+
 <h1 align="center">LUSE</h1>
 
 <p align="center">
@@ -14,15 +16,15 @@
 </p>
 
 <p align="center">
-  <img src="docs/panel.png" width="300" alt="Panel de LUSE con el uso de Claude y Codex, Close &amp; Go, Auto-inicio y recursos">
+  <img src="docs/panel.png" width="300" alt="Panel de LUSE con el uso de Claude y Codex, Close &amp; Go, Fresh Start y recursos">
   &nbsp;&nbsp;
-  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE: apariencia, recursos, auto-inicio y restablecer">
+  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE: apariencia, recursos, Fresh Start y restablecer">
 </p>
 
 ## Características
 
 - **Uso en tiempo real** de las ventanas de 5 horas y semanal, con cuenta regresiva hasta cada reinicio. Cambia a naranja desde 80% y a rojo desde 95%.
-- **Auto-inicio**: abre tu ventana de 5 horas a la hora que elijas para que se reinicie antes.
+- **Fresh Start**: abre tu ventana de 5 horas a la hora que elijas para que se reinicie antes.
 - **Close & Go**: cierra la tapa sin que la laptop se suspenda.
 - **Recursos**: CPU, RAM y GPU del sistema y de LUSE; cada métrica se activa o desactiva por separado.
 - **Configuración en el propio panel** con el botón de engranaje, y un botón **Restablecer** por si algo falla.
@@ -33,7 +35,7 @@
 
 ## Compatibilidad
 
-| Sistema | Uso | Auto-inicio | Close & Go | Configuración y recursos | Cómo aparece |
+| Sistema | Uso | Fresh Start | Close & Go | Configuración y recursos | Cómo aparece |
 |---|:-:|:-:|:-:|:-:|---|
 | **KDE Plasma 6** | ✅ | ✅ | ✅ | ✅ | Widget en el panel |
 | **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
@@ -67,7 +69,7 @@ Para actualizar, ejecuta `git pull` en el repositorio y vuelve a lanzar `bash in
 En un servidor sin escritorio, el mismo instalador detecta que no hay entorno gráfico (o úsalo con `bash install.sh --servidor`):
 
 - Instala `ai-uso`, `close-go` y la statusline de Claude Code.
-- Activa `loginctl enable-linger` para que el auto-inicio siga funcionando aunque cierres la sesión SSH.
+- Activa `loginctl enable-linger` para que el Fresh Start siga funcionando aunque cierres la sesión SSH.
 
 Después, todo se maneja desde la terminal:
 
@@ -76,10 +78,10 @@ $ ai-uso -v
 Claude 37% · Codex 12%
 Claude: sesión 37% (reinicia 19:00) · semana 14%
 Codex: sesión 12% (reinicia 20:41) · semana 37%
-Auto-inicio: próximo hoy 19:00
+Fresh Start: próximo hoy 19:00
 
-$ ai-uso auto-inicio on --desde 6 --dias L-V --cuentas claude,codex
-Auto-inicio: activo (systemd)
+$ ai-uso fresh-start on --desde 6 --dias L-V --cuentas claude,codex
+Fresh Start: activo (systemd)
 Cuentas: Claude, Codex
 Horario: 06:00 – todo el día · L M X J V
 Ventanas: 06:00–11:00 · 11:00–16:00 · 16:00–21:00 · 21:00–02:00
@@ -92,7 +94,7 @@ No abre puertos ni interfaces web: todo pasa por la terminal.
 
 Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con un anillo por cada IA con sesión iniciada, arranca con Windows y conecta la statusline de Claude Code.
 
-## Auto-inicio
+## Fresh Start
 
 La ventana de 5 horas empieza con tu primer mensaje. Si empiezas a trabajar a las 8 pero LUSE la abre a las 6, se reinicia a las 11 en vez de a las 13, y sigue encadenando ventanas (11:00, 16:00…) mientras estés dentro del horario.
 
@@ -140,7 +142,7 @@ En Linux el widget vive dentro del proceso del panel y no se puede medir aparte.
 
 ## Restablecer
 
-Si algo deja de funcionar, abre la configuración y pulsa **Restablecer** (pide confirmación). Apaga Close & Go y el auto-inicio, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
+Si algo deja de funcionar, abre la configuración y pulsa **Restablecer** (pide confirmación). Apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
 
 ## Terminal
 
@@ -160,8 +162,8 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `ai-uso --json` | Datos en JSON |
 | `ai-uso --waybar` · `--genmon` | Formato para Waybar o el Monitor genérico de XFCE |
 | `ai-uso --forzar` | Vuelve a consultar si el último dato tiene más de 1 minuto |
-| `ai-uso auto-inicio` | Estado del auto-inicio: cuentas, horario, ventanas, próximo inicio y último ping |
-| `ai-uso auto-inicio on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el auto-inicio; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
+| `ai-uso fresh-start` | Estado del Fresh Start: cuentas, horario, ventanas, próximo inicio y último ping |
+| `ai-uso fresh-start on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el Fresh Start; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
 | `ai-uso --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
 | `ai-uso --recursos` | Consumo de LUSE en la última hora |
 | `ai-uso --restablecer` | Vuelve a los valores de fábrica |
@@ -169,7 +171,7 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 
 ## Cómo funciona y privacidad
 
-LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens ni envía datos a terceros. El auto-inicio, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
+LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens ni envía datos a terceros. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
 
 - Para Claude, la fuente principal es la statusline de Claude Code: el instalador añade `ai-uso --statusline` a `~/.claude/settings.json` (encadenando la tuya si ya tenías una) y cada respuesta actualiza el uso sin peticiones extra. La API solo se consulta cuando ese dato tiene más de 10 minutos.
 - Las consultas de red se hacen como máximo cada 5 minutos por servicio y se guardan en `~/.cache/ai-uso.json`.
@@ -180,7 +182,7 @@ Los endpoints consultados no son una API pública documentada y pueden cambiar s
 
 ## Desinstalación
 
-- **Linux**: desde el repositorio, `bash install.sh --desinstalar`. Desactiva Close & Go y el auto-inicio y elimina los comandos, los iconos, la caché, los timers y la integración de KDE o GNOME.
+- **Linux**: desde el repositorio, `bash install.sh --desinstalar`. Desactiva Close & Go y el Fresh Start y elimina los comandos, los iconos, la caché, los timers y la integración de KDE o GNOME.
 - **Windows**: desde «Aplicaciones instaladas». Restaura la statusline, la acción de la tapa y la tarea programada.
 
 ## Desarrollo
@@ -194,7 +196,7 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 
 ## Novedades de la 1.1.0
 
-- Auto-inicio de cuotas para Claude y Codex, con horario y días.
+- Fresh Start: arranca las cuotas de Claude y Codex con horario y días.
 - Versión para Windows 10 y 11 (beta).
 - Configuración en el panel, recursos CPU, RAM y GPU, y botón Restablecer.
 - Botón de inicio de sesión para Claude y Codex.
