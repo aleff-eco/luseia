@@ -3,7 +3,7 @@
 mod icono;
 mod recursos;
 
-use luse_core::{closego, renovar, rutas, statusline, uso};
+use luse_core::{avisos, closego, renovar, rutas, statusline, uso};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -79,14 +79,16 @@ fn texto_bandeja(nombre: &str, d: &uso::Datos) -> String {
 }
 
 fn actualizar_bandeja(app: &AppHandle, datos: &BTreeMap<String, uso::Datos>) {
-    let libre = preferencias_guardadas()["libre"].as_bool().unwrap_or(false);
+    let preferencias = preferencias_guardadas();
+    let libre = preferencias["libre"].as_bool().unwrap_or(false);
+    let circulo = preferencias["circulo"].as_bool().unwrap_or(false);
     let claro = icono::tema_claro();
     for nombre in ["Claude", "Codex"] {
         let Some(t) = app.tray_by_id(nombre) else { continue };
         match datos.get(nombre) {
             Some(d) => {
                 let valor = d.sesion.map(|v| if libre { 100.0 - v } else { v });
-                let _ = t.set_icon(Some(icono::dibujar(nombre, valor, d.sesion, claro)));
+                let _ = t.set_icon(Some(icono::dibujar(nombre, valor, d.sesion, claro, circulo)));
                 let _ = t.set_tooltip(Some(texto_bandeja(nombre, d)));
                 let _ = t.set_visible(true);
             }
@@ -96,6 +98,7 @@ fn actualizar_bandeja(app: &AppHandle, datos: &BTreeMap<String, uso::Datos>) {
         }
     }
     if let Some(t) = app.tray_by_id("LUSE") {
+        let _ = t.set_icon(Some(icono::dibujar("LUSE", None, None, claro, circulo)));
         let _ = t.set_visible(datos.is_empty());
     }
 }
@@ -108,7 +111,8 @@ fn ciclo(app: AppHandle) {
         let _ = app.emit("datos", &datos);
         let proximo = renovar::tick();
         let _ = app.emit("renovar", renovar::estado_json());
-        let espera = proximo.map(|p| p - rutas::ahora()).unwrap_or(180.0).clamp(5.0, 180.0);
+        let proximo = [proximo, avisos::proximo_reinicio()].into_iter().flatten().reduce(f64::min);
+        let espera = proximo.map(|p| p - rutas::ahora()).unwrap_or(180.0).clamp(1.0, 180.0);
         let (bandera, cv) = &*aviso;
         let guardia = bandera.lock().unwrap();
         let (mut guardia, _) = cv.wait_timeout_while(guardia, Duration::from_secs_f64(espera), |avisado| !*avisado).unwrap();
@@ -183,17 +187,24 @@ async fn close_go(app: AppHandle, activar: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let compartido = app.state::<Compartido>();
         let mut actual = compartido.closego.lock().unwrap();
+        let estaba_activo = actual.as_ref().is_some_and(|a| a.load(Ordering::Relaxed));
         if let Some(bandera) = actual.take() {
             bandera.store(false, Ordering::Relaxed);
         }
         if !activar {
             closego::desactivar();
+            if estaba_activo {
+                avisos::estado_close_go(false);
+            }
             return Ok(false);
         }
         closego::activar()?;
         let bandera = Arc::new(AtomicBool::new(true));
         mantener_close_go(app.clone(), bandera.clone());
         *actual = Some(bandera);
+        if !estaba_activo {
+            avisos::estado_close_go(true);
+        }
         Ok(true)
     })
     .await
@@ -208,7 +219,8 @@ async fn restablecer(app: AppHandle) -> Value {
             bandera.store(false, Ordering::Relaxed);
         }
         let estado = renovar::restablecer();
-        let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false}));
+        let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false, "circulo": false}));
+        actualizar_bandeja(&app, &uso::consultar(false, false));
         despertar(&compartido);
         estado
     })
@@ -217,12 +229,63 @@ async fn restablecer(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
+fn avisos_estado() -> Value {
+    avisos::estado_json()
+}
+
+#[tauri::command]
+async fn avisos_config(app: AppHandle, cambios: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cambio = avisos::configurar(&cambios)?;
+        if cambio.probar {
+            avisos::probar_async();
+        }
+        despertar(&app.state::<Compartido>());
+        Ok(cambio.estado)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn avisos_probar() -> Value {
+    avisos::probar_async();
+    avisos::estado_json()
+}
+
+#[tauri::command]
 fn cuentas() -> Value {
     let cfg = renovar::config();
     json!(renovar::SERVICIOS
         .iter()
-        .map(|n| (n.to_string(), json!({"sesion": uso::sesion_iniciada(n), "cli": luse_core::ping::binario(n, &cfg).is_some()})))
+        .map(|n| (n.to_string(), json!({
+            "sesion": uso::sesion_iniciada(n),
+            "cli": luse_core::ping::binario(n, &cfg).is_some(),
+            "activa": uso::activa(n),
+        })))
         .collect::<serde_json::Map<String, Value>>())
+}
+
+#[tauri::command]
+fn servicios(app: AppHandle, cambios: Value) -> Value {
+    let mut guardados: serde_json::Map<String, Value> = renovar::SERVICIOS
+        .iter()
+        .map(|nombre| (nombre.to_string(), json!(uso::activa(nombre))))
+        .collect();
+    for nombre in renovar::SERVICIOS {
+        if let Some(valor) = cambios.get(nombre).and_then(Value::as_bool) {
+            guardados.insert(nombre.to_string(), json!(valor));
+        }
+    }
+    if guardados.values().filter_map(Value::as_bool).any(|activa| activa) {
+        let _ = rutas::guardar(&rutas::servicios(), &guardados);
+    }
+    let datos = uso::consultar(false, false);
+    actualizar_bandeja(&app, &datos);
+    let _ = app.emit("datos", &datos);
+    let _ = app.emit("renovar", renovar::estado_json());
+    despertar(&app.state::<Compartido>());
+    cuentas()
 }
 
 #[tauri::command]
@@ -260,7 +323,7 @@ fn preferencias(app: AppHandle) -> Value {
 #[tauri::command]
 fn guardar_preferencias(app: AppHandle, cambios: Value) -> Value {
     let mut p = preferencias_guardadas();
-    for clave in ["libre", "cpu", "ram", "gpu"] {
+    for clave in ["libre", "circulo", "cpu", "ram", "gpu"] {
         if let Some(valor) = cambios[clave].as_bool() {
             p[clave] = json!(valor);
         }
@@ -311,7 +374,11 @@ fn main() {
             preferencias,
             guardar_preferencias,
             restablecer,
+            avisos_estado,
+            avisos_config,
+            avisos_probar,
             cuentas,
+            servicios,
             iniciar_sesion,
             instalar,
             ajustar_alto,
@@ -325,7 +392,7 @@ fn main() {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = statusline::instalar(&exe);
                 }
-                let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false}));
+                let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false, "circulo": false}));
             }
 
             if let Some(w) = ventana(&handle) {
@@ -348,9 +415,10 @@ fn main() {
                 _ => {}
             });
             let claro = icono::tema_claro();
+            let circulo = preferencias_guardadas()["circulo"].as_bool().unwrap_or(false);
             for nombre in BANDEJAS {
                 TrayIconBuilder::with_id(nombre)
-                    .icon(icono::dibujar(nombre, None, None, claro))
+                    .icon(icono::dibujar(nombre, None, None, claro, circulo))
                     .tooltip("LUSE")
                     .menu(&menu)
                     .show_menu_on_left_click(false)

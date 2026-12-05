@@ -19,6 +19,10 @@ const MENU_INDICATOR_SIZE = 32;
 const STALE_OPACITY = 128;
 const BAR_DURATION = 200;
 const TONE_CLASSES = ['ai-uso-accent', 'ai-uso-warning', 'ai-uso-critical'];
+const UMBRALES = [75, 80, 90, 95, 100];
+const icono = name => new Gio.FileIcon({
+    file: Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_data_dir(), 'ai-uso', 'iconos', `${name}.svg`])),
+});
 const TEXTOS = {
     es: {
         cabecera: 'LUSE',
@@ -51,6 +55,19 @@ const TEXTOS = {
         configuracion: 'Configuración',
         volver: 'Volver',
         apariencia: 'Apariencia',
+        servicios: 'Servicios',
+        avisos: 'Avisos',
+        avisosTitulo: 'Avisos al celular',
+        avisosResumen: 'Con la app gratuita ntfy',
+        tema: 'Tema',
+        copiar: 'Copiar',
+        copiado: 'Copiado',
+        probar: 'Probar',
+        enviado: 'Enviado',
+        noEnviado: 'No se pudo enviar',
+        avisosAyuda: 'Instala ntfy en tu celular y suscríbete a este tema.',
+        avisarAl: 'Avisar al',
+        sesionIniciada: 'Sesión iniciada',
         mostrar: 'Mostrar',
         panel: 'Panel',
         autoInicio: 'Fresh Start',
@@ -113,6 +130,19 @@ const TEXTOS = {
         configuracion: 'Settings',
         volver: 'Back',
         apariencia: 'Appearance',
+        servicios: 'Services',
+        avisos: 'Alerts',
+        avisosTitulo: 'Phone alerts',
+        avisosResumen: 'With the free ntfy app',
+        tema: 'Topic',
+        copiar: 'Copy',
+        copiado: 'Copied',
+        probar: 'Test',
+        enviado: 'Sent',
+        noEnviado: 'Could not send',
+        avisosAyuda: 'Install ntfy on your phone and subscribe to this topic.',
+        avisarAl: 'Alert at',
+        sesionIniciada: 'Signed in',
         mostrar: 'Show',
         panel: 'Panel',
         autoInicio: 'Fresh Start',
@@ -272,6 +302,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._resetTimeoutId = 0;
         this._loginTimeoutId = 0;
         this._cuentas = {};
+        this._avisos = {};
         this._sampleTimeoutId = 0;
         this._extraProcesses = new Set();
         this._renovar = {};
@@ -302,21 +333,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._circleLayout = false;
         this._closeGo = false;
         this._loadPreferences();
-        const claudeIcon = new Gio.FileIcon({
-            file: Gio.File.new_for_path(GLib.build_filenamev([
-                GLib.get_user_data_dir(), 'ai-uso', 'iconos', 'claude-symbolic.svg',
-            ])),
-        });
-        const codexIcon = new Gio.FileIcon({
-            file: Gio.File.new_for_path(GLib.build_filenamev([
-                GLib.get_user_data_dir(), 'ai-uso', 'iconos', 'codex-symbolic.svg',
-            ])),
-        });
-        const closeGoIcon = new Gio.FileIcon({
-            file: Gio.File.new_for_path(GLib.build_filenamev([
-                GLib.get_user_data_dir(), 'ai-uso', 'iconos', 'closego-symbolic.svg',
-            ])),
-        });
+        const claudeIcon = icono('claude-symbolic');
+        const codexIcon = icono('codex-symbolic');
+        const closeGoIcon = icono('closego-symbolic');
 
         this._claude = this._createPanelService(claudeIcon);
         this._codex = this._createPanelService(codexIcon);
@@ -327,11 +346,10 @@ class UsageIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
-        this._panelEmpty = new St.Label({
-            text: '–',
+        this._panelEmpty = new St.Icon({
+            gicon: icono('luse-symbolic'),
+            icon_size: PANEL_LOGO_SIZE,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-panel-empty',
-            opacity: 128,
         });
         this._panelBox.add_child(this._closeGoPanelIcon);
         this._panelBox.add_child(this._panelEmpty);
@@ -458,7 +476,14 @@ class UsageIndicator extends PanelMenu.Button {
         this._backButton = this._createIconButton('go-previous-symbolic', T.volver, () => this._showSettings(false));
         this._refreshButton = this._createIconButton('view-refresh-symbolic', T.actualizar, () => this.refresh(true));
         this._settingsButton = this._createIconButton('emblem-system-symbolic', T.configuracion, () => this._showSettings(true));
+        this._logo = new St.Icon({
+            gicon: icono('luse'),
+            icon_size: PANEL_LOGO_SIZE,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-logo',
+        });
         row.add_child(this._backButton);
+        row.add_child(this._logo);
         row.add_child(this._title);
         row.add_child(this._refreshButton);
         row.add_child(this._settingsButton);
@@ -751,18 +776,45 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _loadCuentas() {
-        this._aiUso(['--cuentas'], data => {
-            this._cuentas = data;
-            if (Object.entries(data).some(([name, info]) => info.sesion && !this._serviceOrder.includes(name)))
-                this.refresh(true);
-            this._syncServiceActors();
+        this._aiUso(['--cuentas'], data => this._applyCuentas(data));
+    }
+
+    _applyCuentas(data) {
+        this._cuentas = data;
+        if (Object.entries(data).some(([name, info]) => info.sesion && info.activa !== false && !this._serviceOrder.includes(name)))
+            this.refresh(true);
+        this._syncServiceActors();
+        this._syncServiceSwitches();
+    }
+
+    _syncServiceSwitches() {
+        const activas = Object.values(this._cuentas).filter(info => info.activa !== false).length;
+        for (const [name, row] of Object.entries(this._serviceSwitches ?? {})) {
+            const info = this._cuentas[name] ?? {};
+            const activa = info.activa !== false;
+            row.toggle.state = activa;
+            row.button.reactive = !(activa && activas < 2);
+            row.button.opacity = row.button.reactive ? 255 : 128;
+            row.status.text = info.sesion ? T.sesionIniciada : info.cli ? T.sinSesion : T.cliNoInstalada;
+        }
+    }
+
+    _toggleServicio(name) {
+        const activa = this._cuentas[name]?.activa !== false;
+        this._aiUso(['--servicios', JSON.stringify({[name]: !activa})], data => {
+            this._applyCuentas(data);
+            this.refresh(true);
+            this._aiUso(['--renovar-estado'], estado => {
+                this._renovar = estado;
+                this._syncRenovar();
+            });
         });
     }
 
     _syncLogin() {
         for (const [name, row] of Object.entries(this._loginRows ?? {})) {
             const info = this._cuentas[name];
-            row.item.visible = Boolean(info) && !info.sesion && !this._serviceOrder.includes(name) && !this._settingsOpen;
+            row.item.visible = Boolean(info) && info.activa !== false && !info.sesion && !this._serviceOrder.includes(name) && !this._settingsOpen;
             if (info) {
                 row.status.text = info.cli ? T.sinSesion : T.cliNoInstalada;
                 row.button.label = info.cli ? T.iniciarSesionBoton : T.instalar;
@@ -841,7 +893,7 @@ class UsageIndicator extends PanelMenu.Button {
 
     _createRenovar() {
         const row = this._createSwitchRow({
-            iconName: 'alarm-symbolic',
+            gicon: icono('freshstart-symbolic'),
             title: T.autoInicio,
             subtitle: T.autoInicioResumen,
             accessibleName: T.activarAutoInicio,
@@ -894,6 +946,32 @@ class UsageIndicator extends PanelMenu.Button {
             box.add_child(line);
             return line;
         };
+
+        section(T.servicios);
+        this._serviceSwitches = {};
+        for (const name of Object.keys(this._services)) {
+            const toggle = new PopupMenu.Switch(true);
+            toggle.reactive = false;
+            const button = new St.Button({
+                can_focus: true,
+                reactive: true,
+                accessible_name: name,
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'ai-uso-switch-button',
+                child: toggle,
+            });
+            this._connect(button, 'clicked', () => this._toggleServicio(name));
+            const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+            const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            identity.add_child(new St.Label({text: name}));
+            const status = new St.Label({style_class: 'ai-uso-note'});
+            status.opacity = 178;
+            identity.add_child(status);
+            line.add_child(identity);
+            line.add_child(button);
+            box.add_child(line);
+            this._serviceSwitches[name] = {toggle, button, status};
+        }
 
         section(T.apariencia);
         this._usageSegment = this._createSegmented([T.usadoTitulo, T.libreTitulo], index => {
@@ -980,6 +1058,66 @@ class UsageIndicator extends PanelMenu.Button {
         this._historyLabel.opacity = 178;
         box.add_child(this._previewLabel);
         box.add_child(this._historyLabel);
+
+        section(T.avisos);
+        this._avisosSwitch = new PopupMenu.Switch(false);
+        this._avisosSwitch.reactive = false;
+        const avisosButton = new St.Button({
+            can_focus: true,
+            reactive: true,
+            accessible_name: T.avisosTitulo,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-switch-button',
+            child: this._avisosSwitch,
+        });
+        this._connect(avisosButton, 'clicked', () => this._cambiarAvisos({activo: this._avisos.activo !== true}));
+        const avisos = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        const avisosTexto = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        avisosTexto.add_child(new St.Label({text: T.avisosTitulo}));
+        const avisosResumen = new St.Label({text: T.avisosResumen, style_class: 'ai-uso-note'});
+        avisosResumen.opacity = 178;
+        avisosTexto.add_child(avisosResumen);
+        avisos.add_child(avisosTexto);
+        avisos.add_child(avisosButton);
+        box.add_child(avisos);
+
+        this._avisosBox = new St.BoxLayout({vertical: true, x_expand: true});
+        this._temaLabel = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-data ai-uso-tema'});
+        this._temaLabel.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+        const copiar = this._createIconButton('edit-copy-symbolic', T.copiar, () => {
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this._avisos.tema ?? '');
+            this._mostrarPrueba(T.copiado);
+        });
+        const probar = this._createChip(T.probar, () => this._aiUso(['--avisos-probar'], data =>
+            this._mostrarPrueba(data.ok ? T.enviado : T.noEnviado)));
+        probar.add_style_class_name('ai-uso-chip-wide');
+        const temaFila = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        temaFila.add_child(new St.Label({text: T.tema, y_align: Clutter.ActorAlign.CENTER}));
+        temaFila.add_child(this._temaLabel);
+        temaFila.add_child(copiar);
+        temaFila.add_child(probar);
+        this._avisosBox.add_child(temaFila);
+        this._avisosNota = new St.Label({text: T.avisosAyuda, x_expand: true, style_class: 'ai-uso-note'});
+        this._avisosNota.clutter_text.line_wrap = true;
+        this._avisosNota.opacity = 178;
+        this._avisosBox.add_child(this._avisosNota);
+        this._umbralChips = {};
+        const umbrales = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        for (const umbral of UMBRALES) {
+            const chip = this._createChip(String(umbral), () => {
+                const actuales = (this._avisos.umbrales ?? []).filter(u => u !== umbral);
+                if (!(this._avisos.umbrales ?? []).includes(umbral))
+                    actuales.push(umbral);
+                this._cambiarAvisos({umbrales: actuales.sort((a, b) => a - b)});
+            });
+            this._umbralChips[umbral] = chip;
+            umbrales.add_child(chip);
+        }
+        const umbralFila = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        umbralFila.add_child(new St.Label({text: T.avisarAl, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        umbralFila.add_child(umbrales);
+        this._avisosBox.add_child(umbralFila);
+        box.add_child(this._avisosBox);
 
         section(T.restablecer);
         const reset = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
@@ -1088,6 +1226,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._refreshButton.visible = !open;
         this._settingsButton.visible = !open;
         this._title.text = open ? T.configuracion : T.cabecera;
+        this._logo.visible = !open;
         this._syncServiceActors();
         this._syncResources();
         if (open)
@@ -1185,6 +1324,41 @@ class UsageIndicator extends PanelMenu.Button {
         this._aiUso(['--recursos'], data => {
             this._propio = data;
             this._syncResources();
+        });
+        this._aiUso(['--avisos-estado'], data => {
+            this._avisos = data;
+            this._syncAvisos();
+        });
+    }
+
+    _syncAvisos() {
+        if (this._stopped || !this._avisosSwitch)
+            return;
+        const activo = this._avisos.activo === true;
+        this._avisosSwitch.state = activo;
+        this._avisosBox.visible = activo && Boolean(this._avisos.tema);
+        this._temaLabel.text = this._avisos.tema ?? '';
+        for (const [umbral, chip] of Object.entries(this._umbralChips))
+            this._setChip(chip, (this._avisos.umbrales ?? []).includes(Number(umbral)));
+    }
+
+    _cambiarAvisos(cambios) {
+        this._avisos = {...this._avisos, ...cambios};
+        this._syncAvisos();
+        this._aiUso(['--avisos-config', JSON.stringify(cambios)], data => {
+            this._avisos = data;
+            this._syncAvisos();
+        });
+    }
+
+    _mostrarPrueba(texto) {
+        this._avisosNota.text = texto;
+        if (this._pruebaTimeoutId)
+            GLib.Source.remove(this._pruebaTimeoutId);
+        this._pruebaTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
+            this._pruebaTimeoutId = 0;
+            this._avisosNota.text = T.avisosAyuda;
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -1417,7 +1591,7 @@ class UsageIndicator extends PanelMenu.Button {
 
         const empty = this._serviceOrder.length === 0;
         this._emptyItem.visible = empty && !this._settingsOpen &&
-            !Object.values(this._cuentas ?? {}).some(info => !info.sesion);
+            !Object.values(this._cuentas ?? {}).some(info => info.activa !== false && !info.sesion);
         this._syncLogin();
         this._panelEmpty.visible = empty && !this._closeGo;
         for (const [index, name] of this._serviceOrder.entries()) {
@@ -1711,6 +1885,10 @@ class UsageIndicator extends PanelMenu.Button {
         if (this._loginTimeoutId) {
             GLib.Source.remove(this._loginTimeoutId);
             this._loginTimeoutId = 0;
+        }
+        if (this._pruebaTimeoutId) {
+            GLib.Source.remove(this._pruebaTimeoutId);
+            this._pruebaTimeoutId = 0;
         }
         this._stopSampling();
         this._gpuProcess?.force_exit();

@@ -17,7 +17,9 @@ PlasmoidItem {
     property var renovar: ({})
     property var propio: ({})
     property var cuentas: ({})
-    readonly property var sinSesion: Object.keys(cuentas).filter(n => !cuentas[n].sesion && servicios.indexOf(n) < 0)
+    property var avisos: ({})
+    property string prueba: ""
+    readonly property var sinSesion: Object.keys(cuentas).filter(n => cuentas[n].activa !== false && !cuentas[n].sesion && servicios.indexOf(n) < 0)
     readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
     readonly property bool circulo: Plasmoid.configuration.circulo
@@ -64,9 +66,16 @@ PlasmoidItem {
     function ai(args) {
         exe.connectSource("$HOME/.local/bin/ai-uso " + args + " --t" + Date.now())
     }
+    function json(cambios) {
+        return "'" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'"
+    }
+    function cambiarAvisos(cambios) {
+        avisos = Object.assign({}, avisos, cambios)
+        ai("--avisos-config " + json(cambios))
+    }
     function cambiarRenovar(cambios) {
         renovar = Object.assign({}, renovar, cambios)
-        ai("--renovar-config '" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'")
+        ai("--renovar-config " + json(cambios))
         releer.restart()
     }
     function hora(h) { return (h % 24 < 10 ? "0" : "") + h % 24 + ":00" }
@@ -124,12 +133,22 @@ PlasmoidItem {
                     root.cuentas = JSON.parse(data["stdout"])
                     if (Object.keys(root.cuentas).some(n => root.cuentas[n].sesion && root.servicios.indexOf(n) < 0)) root.actualizar(true)
                 } catch (e) {}
+            } else if (source.indexOf("--avisos-probar") >= 0) {
+                try { root.prueba = JSON.parse(data["stdout"]).ok ? root.t("Enviado", "Sent") : root.t("No se pudo enviar", "Could not send") } catch (e) {}
+                limpiarPrueba.restart()
+            } else if (source.indexOf("--avisos") >= 0) {
+                try { root.avisos = JSON.parse(data["stdout"]) } catch (e) {}
+            } else if (source.indexOf("--servicios") >= 0) {
+                try { root.cuentas = JSON.parse(data["stdout"]) } catch (e) {}
+                root.actualizar(true)
+                root.ai("--renovar-estado")
             } else if (source.indexOf("--iniciar-sesion") >= 0) {
                 revisarCuentas.restart()
             } else if (source.indexOf("--restablecer") >= 0) {
                 try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
                 root.actualizar(true)
                 root.ai("--recursos")
+                root.ai("--avisos-estado")
             } else if (source.indexOf("--recursos") >= 0) {
                 try { root.propio = JSON.parse(data["stdout"]) } catch (e) {}
             } else if (source.indexOf("--renovar") >= 0) {
@@ -151,8 +170,13 @@ PlasmoidItem {
         onTriggered: root.ahora = Date.now() / 1000
     }
     Timer {
+        id: limpiarPrueba
+        interval: 4000
+        onTriggered: root.prueba = ""
+    }
+    Timer {
         interval: 30000; running: root.expanded; repeat: true; triggeredOnStart: true
-        onTriggered: { root.ai("--recursos"); root.ai("--renovar-estado"); root.ai("--cuentas") }
+        onTriggered: { root.ai("--recursos"); root.ai("--renovar-estado"); root.ai("--cuentas"); root.ai("--avisos-estado") }
     }
     Timer {
         id: revisarCuentas
@@ -322,6 +346,14 @@ PlasmoidItem {
             spacing: Kirigami.Units.largeSpacing
 
             Kirigami.Icon {
+                visible: root.servicios.length === 0
+                source: root.iconos + "luse-symbolic.svg"
+                isMask: true
+                color: root.texto
+                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            }
+            Kirigami.Icon {
                 visible: root.closeGo
                 source: root.iconos + "closego-symbolic.svg"
                 isMask: true
@@ -358,6 +390,7 @@ PlasmoidItem {
         property string titulo
         property string subtitulo
         property bool activo: false
+        property bool bloqueado: false
         signal cambiado(bool valor)
         Layout.fillWidth: true
         spacing: Kirigami.Units.largeSpacing
@@ -389,7 +422,35 @@ PlasmoidItem {
         }
         PlasmaComponents.Switch {
             checked: fila.activo
+            enabled: !fila.bloqueado
             onToggled: fila.cambiado(checked)
+        }
+    }
+
+    component Chip: Rectangle {
+        id: chip
+        property string texto
+        property bool elegido: false
+        signal pulsado()
+        implicitHeight: Kirigami.Units.gridUnit * 1.6
+        implicitWidth: Math.max(implicitHeight, etiquetaChip.implicitWidth + Kirigami.Units.largeSpacing * 2)
+        radius: height / 2
+        color: elegido ? Kirigami.Theme.highlightColor : (zonaChip.containsMouse ? Qt.rgba(root.texto.r, root.texto.g, root.texto.b, 0.2) : root.pista)
+        Behavior on color { ColorAnimation { duration: root.duracion } }
+        PlasmaComponents.Label {
+            id: etiquetaChip
+            anchors.centerIn: parent
+            text: chip.texto
+            font.pointSize: Kirigami.Theme.smallFont.pointSize
+            font.weight: chip.elegido ? Font.DemiBold : Font.Normal
+            color: chip.elegido ? Kirigami.Theme.highlightedTextColor : root.texto
+        }
+        MouseArea {
+            id: zonaChip
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: chip.pulsado()
         }
     }
 
@@ -429,6 +490,12 @@ PlasmoidItem {
                 display: PlasmaComponents.AbstractButton.IconOnly
                 text: root.t("Volver", "Back")
                 onClicked: root.ajustes = false
+            }
+            Kirigami.Icon {
+                visible: !root.ajustes
+                source: root.iconos + "luse.svg"
+                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                Layout.preferredHeight: Kirigami.Units.iconSizes.small
             }
             Kirigami.Heading {
                 text: root.ajustes ? root.t("Configuración", "Settings") : "LUSE"
@@ -594,7 +661,7 @@ PlasmoidItem {
                         onCambiado: valor => root.cambiarCloseGo(valor)
                     }
                     Fila {
-                        fuente: "chronometer"
+                        fuente: root.iconos + "freshstart-symbolic.svg"
                         titulo: "Fresh Start"
                         subtitulo: !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
                             : root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo)
@@ -641,7 +708,30 @@ PlasmoidItem {
                 visible: root.ajustes
                 spacing: Kirigami.Units.largeSpacing
 
-                Seccion { text: root.t("Apariencia", "Appearance") }
+                Seccion { text: root.t("Servicios", "Services") }
+                Repeater {
+                    model: Object.keys(root.cuentas)
+                    Fila {
+                        required property string modelData
+                        readonly property var c: root.cuentas[modelData] || {}
+                        fuente: root.iconos + modelData.toLowerCase() + "-symbolic.svg"
+                        titulo: modelData
+                        subtitulo: c.sesion ? root.t("Sesión iniciada", "Signed in")
+                            : c.cli ? root.t("Sin sesión", "Signed out") : root.t("No instalado", "Not installed")
+                        activo: c.activa !== false
+                        bloqueado: activo && Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length < 2
+                        onCambiado: valor => {
+                            const cambios = {}
+                            cambios[modelData] = valor
+                            root.ai("--servicios " + root.json(cambios))
+                        }
+                    }
+                }
+
+                Seccion {
+                    text: root.t("Apariencia", "Appearance")
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     PlasmaComponents.Label { text: root.t("Mostrar", "Show"); Layout.fillWidth: true }
@@ -666,33 +756,11 @@ PlasmoidItem {
                     PlasmaComponents.Label { text: root.t("Recursos", "Resources"); Layout.fillWidth: true }
                     Repeater {
                         model: root.metricas
-                        Rectangle {
-                            id: metrica
+                        Chip {
                             required property var modelData
-                            readonly property bool elegida: modelData[2]
-                            implicitWidth: etiquetaMetrica.implicitWidth + Kirigami.Units.largeSpacing * 2
-                            implicitHeight: Kirigami.Units.gridUnit * 1.6
-                            radius: height / 2
-                            color: elegida ? Kirigami.Theme.highlightColor : (zonaMetrica.containsMouse ? Qt.rgba(root.texto.r, root.texto.g, root.texto.b, 0.2) : root.pista)
-                            Behavior on color { ColorAnimation { duration: root.duracion } }
-                            PlasmaComponents.Label {
-                                id: etiquetaMetrica
-                                anchors.centerIn: parent
-                                text: metrica.modelData[1]
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize
-                                font.weight: metrica.elegida ? Font.DemiBold : Font.Normal
-                                color: metrica.elegida ? Kirigami.Theme.highlightedTextColor : root.texto
-                            }
-                            MouseArea {
-                                id: zonaMetrica
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    const clave = { cpu: "verCpu", ram: "verRam", gpu: "verGpu" }[metrica.modelData[0]]
-                                    Plasmoid.configuration[clave] = !metrica.elegida
-                                }
-                            }
+                            texto: modelData[1]
+                            elegido: modelData[2]
+                            onPulsado: Plasmoid.configuration[{ cpu: "verCpu", ram: "verRam", gpu: "verGpu" }[modelData[0]]] = !elegido
                         }
                     }
                 }
@@ -751,33 +819,15 @@ PlasmoidItem {
                     PlasmaComponents.Label { text: root.t("Días", "Days"); Layout.fillWidth: true }
                     Repeater {
                         model: root.es ? ["L", "M", "X", "J", "V", "S", "D"] : ["M", "T", "W", "T", "F", "S", "S"]
-                        Rectangle {
-                            id: chip
+                        Chip {
                             required property int index
                             required property string modelData
-                            readonly property bool elegido: (root.renovar.dias || []).indexOf(index) >= 0
-                            implicitWidth: Kirigami.Units.gridUnit * 1.6
-                            implicitHeight: implicitWidth
-                            radius: width / 2
-                            color: elegido ? Kirigami.Theme.highlightColor : (zona.containsMouse ? Qt.rgba(root.texto.r, root.texto.g, root.texto.b, 0.2) : root.pista)
-                            Behavior on color { ColorAnimation { duration: root.duracion } }
-                            PlasmaComponents.Label {
-                                anchors.centerIn: parent
-                                text: chip.modelData
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize
-                                font.weight: chip.elegido ? Font.DemiBold : Font.Normal
-                                color: chip.elegido ? Kirigami.Theme.highlightedTextColor : root.texto
-                            }
-                            MouseArea {
-                                id: zona
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    const dias = (root.renovar.dias || []).filter(d => d !== chip.index)
-                                    if (!chip.elegido) dias.push(chip.index)
-                                    root.cambiarRenovar({ dias: dias.sort() })
-                                }
+                            texto: modelData
+                            elegido: (root.renovar.dias || []).indexOf(index) >= 0
+                            onPulsado: {
+                                const dias = (root.renovar.dias || []).filter(d => d !== index)
+                                if (!elegido) dias.push(index)
+                                root.cambiarRenovar({ dias: dias.sort() })
                             }
                         }
                     }
@@ -801,6 +851,74 @@ PlasmoidItem {
                     opacity: 0.7
                     elide: Text.ElideRight
                     Layout.fillWidth: true
+                }
+
+                Seccion {
+                    text: root.t("Avisos", "Alerts")
+                    Layout.topMargin: Kirigami.Units.largeSpacing
+                }
+                Fila {
+                    fuente: "notifications-symbolic"
+                    titulo: root.t("Avisos al celular", "Phone alerts")
+                    subtitulo: root.t("Con la app gratuita ntfy", "With the free ntfy app")
+                    activo: root.avisos.activo === true
+                    onCambiado: valor => root.cambiarAvisos({ activo: valor })
+                }
+                ColumnLayout {
+                    visible: root.avisos.activo === true && !!root.avisos.tema
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Tema", "Topic") }
+                        TextEdit {
+                            id: tema
+                            text: root.avisos.tema || ""
+                            readOnly: true
+                            selectByMouse: true
+                            color: root.texto
+                            font.family: "monospace"
+                            font.pointSize: Kirigami.Theme.smallFont.pointSize
+                            horizontalAlignment: Text.AlignRight
+                            Layout.fillWidth: true
+                        }
+                        PlasmaComponents.ToolButton {
+                            id: copiarTema
+                            icon.name: "edit-copy-symbolic"
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            text: root.t("Copiar", "Copy")
+                            onClicked: { tema.selectAll(); tema.copy(); tema.deselect(); root.prueba = root.t("Copiado", "Copied"); limpiarPrueba.restart() }
+                            PlasmaComponents.ToolTip { text: copiarTema.text }
+                        }
+                        PlasmaComponents.Button {
+                            text: root.t("Probar", "Test")
+                            onClicked: root.ai("--avisos-probar")
+                        }
+                    }
+                    PlasmaComponents.Label {
+                        text: root.prueba || root.t("Instala ntfy en tu celular y suscríbete a este tema.", "Install ntfy on your phone and subscribe to this topic.")
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.7
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Avisar al", "Alert at"); Layout.fillWidth: true }
+                        Repeater {
+                            model: [75, 80, 90, 95, 100]
+                            Chip {
+                                required property int modelData
+                                texto: modelData
+                                elegido: (root.avisos.umbrales || []).indexOf(modelData) >= 0
+                                onPulsado: {
+                                    const umbrales = (root.avisos.umbrales || []).filter(u => u !== modelData)
+                                    if (!elegido) umbrales.push(modelData)
+                                    root.cambiarAvisos({ umbrales: umbrales.sort((a, b) => a - b) })
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Seccion {

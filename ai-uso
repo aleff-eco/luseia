@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import fcntl, json, os, re, resource, shlex, shutil, subprocess, sys, time, urllib.error, urllib.request
+import fcntl, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -11,6 +11,9 @@ CLAUDE_AUTH = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(H
 CODEX_AUTH = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"), "auth.json")
 XDG_CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 RENOVAR = os.path.join(XDG_CONFIG, "luse", "renovar.json")
+SERVICIOS = os.path.join(XDG_CONFIG, "luse", "servicios.json")
+AVISOS = os.path.join(XDG_CONFIG, "luse", "avisos.json")
+AVISOS_ESTADO = os.path.join(HOME, ".cache", "luse", "avisos.json")
 ESTADO = os.path.join(HOME, ".cache", "ai-uso-renovar.json")
 RECURSOS = os.path.join(HOME, ".cache", "ai-uso-recursos.json")
 PING = os.path.join(HOME, ".cache", "luse", "ping")
@@ -20,9 +23,14 @@ AUTOSTART = os.path.join(XDG_CONFIG, "autostart", "luse-renovar.desktop")
 MARCA_CRON = "# luse-renovar"
 DIAS = "LMXJVSD"
 MARGEN, VENTANA, HISTORIAL = 60, 5 * 3600, 20
-BASE = {"activo": False, "cuentas": {"Claude": True, "Codex": False}, "desde": 6, "hasta": 24,
+BASE = {"activo": False, "cuentas": {"Claude": True, "Codex": False}, "elegidas": False, "desde": 6, "hasta": 24,
         "dias": [0, 1, 2, 3, 4], "rutas": {}}
 CLI = {"Claude": "claude", "Codex": "codex"}
+EVENTOS = ("estado", "fresh", "fallo", "uso", "listo", "sesion")
+UMBRALES = (75, 80, 90, 95, 100)
+AVISOS_BASE = {"activo": False, "servidor": "https://ntfy.sh", "tema": "", "token": "", "umbrales": [80, 95, 100],
+               "eventos": {e: True for e in EVENTOS}}
+ICONO = "https://raw.githubusercontent.com/aleff-eco/luseia/main/docs/logo.png"
 CODEX_SIN = ("apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "multi_agent", "plugins",
              "shell_tool", "unified_exec", "view_image", "goals", "hooks", "skill_search", "tool_suggest", "in_app_browser",
              "mentions_v2", "sleep_tool", "collaboration_modes", "guardian_approval", "remote_plugin", "realtime_conversation")
@@ -193,8 +201,27 @@ def fecha(ts):
 
 def config():
     cfg = {**BASE, **(leer(RENOVAR) or {})}
-    cfg["cuentas"] = {**BASE["cuentas"], **cfg["cuentas"]}
+    if cfg["elegidas"]:
+        cfg["cuentas"] = {**BASE["cuentas"], **cfg["cuentas"]}
+    else:
+        cfg["cuentas"] = {n: activa(n) and sesion_iniciada(n) for n in CLI}
+        if not any(cfg["cuentas"].values()):
+            cfg["cuentas"] = dict(BASE["cuentas"])
     return cfg
+
+
+def activa(nombre):
+    return (leer(SERVICIOS) or {}).get(nombre) is not False
+
+
+def servicios(cambios):
+    actual = {n: activa(n) for n in CLI}
+    nuevo = {**actual, **{n: v for n, v in cambios.items() if n in CLI and isinstance(v, bool)}}
+    if any(nuevo.values()) and nuevo != actual:
+        guardar(SERVICIOS, nuevo)
+        if config()["activo"]:
+            activar(True)
+    return cuentas()
 
 
 def validar(cambios, cfg):
@@ -204,6 +231,7 @@ def validar(cambios, cfg):
     for nombre, v in (cambios.get("cuentas") or {}).items():
         if nombre in CLI and isinstance(v, bool):
             cfg["cuentas"][nombre] = v
+            cfg["elegidas"] = True
     desde, hasta = cambios.get("desde", cfg["desde"]), cambios.get("hasta", cfg["hasta"])
     if isinstance(desde, int) and isinstance(hasta, int) and 0 <= desde < hasta <= 24:
         cfg["desde"], cfg["hasta"] = desde, hasta
@@ -324,19 +352,23 @@ def renovar():
         fcntl.flock(candado, fcntl.LOCK_EX)
         estado = leer(ESTADO) or {}
         datos = consultar(red=False)
-        proximos = []
+        proximos, avisos = [], []
         for nombre in CLI:
-            if not (cfg["activo"] and cfg["cuentas"].get(nombre) and sesion_iniciada(nombre)):
+            if not (cfg["activo"] and cfg["cuentas"].get(nombre) and activa(nombre) and sesion_iniciada(nombre)):
                 continue
             e = estado.setdefault(nombre, {})
             t = momento(cfg, datos.get(nombre, {}), e, time.time())
             if t is not None and t <= time.time():
-                anotar(estado, nombre, ping(nombre, cfg), time.time())
+                fallos, res = e.get("fallos", 0), ping(nombre, cfg)
+                anotar(estado, nombre, res, time.time())
+                avisos += con_estado_avisos(lambda ea: avisos_ping(nombre, res, fallos, t, cfg, time.time(), ea))
                 t = momento(cfg, datos.get(nombre, {}), e, time.time())
             if t is not None:
                 proximos.append(t)
         estado["proximo"] = min(proximos) if proximos else None
         guardar(ESTADO, estado)
+    for clave, aviso in avisos:
+        avisar(clave, aviso)
     if con_systemd():
         armar(estado["proximo"])
     return estado["proximo"]
@@ -383,6 +415,297 @@ def leer_dias(texto):
     if not dias or not all(0 <= d <= 6 for d in dias):
         raise ValueError
     return sorted(dias)
+
+
+def tx(es, en):
+    return es if IDIOMA.startswith("es") else en
+
+
+def aviso(titulos, mensajes, prioridad, tag):
+    return {"title": tx(*titulos), "message": tx(*mensajes), "priority": prioridad, "tags": [tag]}
+
+
+def hm(ts):
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def horario(cfg, dia=None):
+    hoy = datetime.now()
+    dia = dia or next((hoy + timedelta(days=i) for i in range(8) if (hoy + timedelta(days=i)).weekday() in cfg["dias"]), hoy)
+    return " · ".join(a.strftime("%H:%M") for a, _ in vista(cfg, dia))
+
+
+def avisos_config():
+    cfg = {**AVISOS_BASE, **(leer(AVISOS) or {})}
+    cfg["eventos"] = {**AVISOS_BASE["eventos"], **(cfg.get("eventos") or {})}
+    return cfg
+
+
+def avisos_validar(cambios, cfg):
+    cfg = {**cfg, "eventos": dict(cfg["eventos"])}
+    if isinstance(cambios.get("activo"), bool):
+        cfg["activo"] = cambios["activo"]
+    servidor = cambios.get("servidor")
+    if isinstance(servidor, str) and re.fullmatch(r"https?://[^\s/]+(/\S*)?", servidor.strip()):
+        cfg["servidor"] = servidor.strip().rstrip("/")
+    tema = cambios.get("tema")
+    if isinstance(tema, str) and re.fullmatch(r"[-_A-Za-z0-9]{1,64}", tema):
+        cfg["tema"] = tema
+    if isinstance(cambios.get("token"), str):
+        cfg["token"] = cambios["token"].strip()
+    umbrales = cambios.get("umbrales")
+    if isinstance(umbrales, list) and all(isinstance(u, int) and u in UMBRALES for u in umbrales):
+        cfg["umbrales"] = sorted(set(umbrales))
+    for clave, valor in (cambios.get("eventos") or {}).items():
+        if clave in EVENTOS and isinstance(valor, bool):
+            cfg["eventos"][clave] = valor
+    if cfg["activo"] and not cfg["tema"]:
+        cfg["tema"] = "luse-" + secrets.token_hex(10)
+    return cfg
+
+
+def avisos_estado():
+    cfg = avisos_config()
+    return {**{k: cfg[k] for k in ("activo", "servidor", "tema", "umbrales", "eventos")}, "token": bool(cfg["token"]),
+            "enlace": f"{cfg['servidor']}/{cfg['tema']}" if cfg["tema"] else None}
+
+
+def avisos_cambiar(cambios):
+    previo = avisos_config()
+    cfg = avisos_validar(cambios, previo)
+    guardar(AVISOS, cfg)
+    os.chmod(AVISOS, 0o600)
+    if cfg["activo"] and not previo["activo"]:
+        try:
+            os.remove(AVISOS_ESTADO)
+        except OSError:
+            pass
+        enviar(aviso_prueba(), cfg)
+    if not cfg["activo"]:
+        armar_aviso(None)
+    return avisos_estado()
+
+
+def aviso_prueba():
+    return aviso(("LUSE conectado", "LUSE connected"),
+                 ("Así se verán tus avisos.", "This is how your alerts will look."), 3, "white_check_mark")
+
+
+def publicar(aviso, cfg):
+    cuerpo = {"topic": cfg["tema"], "icon": ICONO, **aviso,
+              "tags": aviso.get("tags", []) + [socket.gethostname().split(".")[0]]}
+    cabeceras = {"Content-Type": "application/json", "User-Agent": "luse"}
+    if cfg["token"]:
+        cabeceras["Authorization"] = "Bearer " + cfg["token"]
+    req = urllib.request.Request(cfg["servidor"], data=json.dumps(cuerpo).encode(), headers=cabeceras, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return 200 <= r.status < 300
+    except Exception:
+        return False
+
+
+def enviar(aviso, cfg):
+    if not cfg["tema"]:
+        return
+    try:
+        subprocess.Popen([sys.executable, os.path.abspath(sys.argv[0]), "--avisos-enviar", json.dumps(aviso)],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
+def avisar(clave, aviso):
+    cfg = avisos_config()
+    if cfg["activo"] and cfg["eventos"].get(clave):
+        enviar(aviso, cfg)
+
+
+def con_estado_avisos(fn):
+    os.makedirs(os.path.dirname(AVISOS_ESTADO), exist_ok=True)
+    with open(AVISOS_ESTADO + ".lock", "a") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        estado = leer(AVISOS_ESTADO) or {}
+        resultado = fn(estado)
+        guardar(AVISOS_ESTADO, estado)
+    return resultado
+
+
+def aviso_estado_renovar(cfg):
+    if cfg["activo"]:
+        letras = DIAS if IDIOMA.startswith("es") else "MTWTFSS"
+        dias = " ".join(letras[d] for d in cfg["dias"])
+        return aviso(("Fresh Start activado", "Fresh Start on"),
+                     (f"Tus fresh inician a las {horario(cfg)} ({dias}).", f"Your fresh starts begin at {horario(cfg)} ({dias})."),
+                     3, "alarm_clock")
+    return aviso(("Fresh Start desactivado", "Fresh Start off"),
+                 ("Ya no se iniciarán tus ventanas automáticamente.", "Your windows will no longer start automatically."),
+                 2, "alarm_clock")
+
+
+def aviso_close_go(activo):
+    if activo:
+        return aviso(("Close & Go activado", "Close & Go on"),
+                     ("Puedes cerrar la tapa: tus agentes siguen trabajando.", "You can close the lid: your agents keep working."), 3, "laptop")
+    return aviso(("Close & Go desactivado", "Close & Go off"),
+                 ("El equipo vuelve a suspenderse al cerrar la tapa.", "Closing the lid suspends the computer again."), 2, "laptop")
+
+
+def avisos_ping(nombre, res, fallos_previos, programado, cfg, ahora, estado):
+    avisos = []
+    if res["ok"]:
+        fin = res.get("reinicio") or ahora + VENTANA
+        mensaje = tx(f"Tu fresh de las {hm(fin - VENTANA)} se realizó correctamente. Se reinicia a las {hm(fin)}.",
+                     f"Your {hm(fin - VENTANA)} fresh start worked. It resets at {hm(fin)}.")
+        hoy = datetime.fromtimestamp(ahora).strftime("%Y-%m-%d")
+        if estado.get("dia") != hoy:
+            estado["dia"] = hoy
+            mensaje += "\n" + tx("Hoy: ", "Today: ") + horario(cfg, datetime.fromtimestamp(ahora))
+        avisos.append(("fresh", aviso((f"Fresh Start · {nombre}",) * 2, (mensaje,) * 2, 3, "fire")))
+    elif fallos_previos == 0:
+        avisos.append(("fallo", aviso((f"Fresh Start falló · {nombre}", f"Fresh Start failed · {nombre}"),
+                                      (f"No se pudo iniciar tu ventana de las {hm(programado)}. LUSE lo reintentará.",
+                                       f"Couldn't start your {hm(programado)} window. LUSE will retry."), 4, "warning")))
+    return avisos
+
+
+def lo_inicia_fresh(nombre, reinicio, fresh):
+    return bool(fresh["activo"] and fresh["cuentas"].get(nombre)
+                and permitido(datetime.fromtimestamp(reinicio + MARGEN), fresh))
+
+
+def nivel(valor, umbrales):
+    return max((u for u in umbrales if valor is not None and valor >= u), default=0)
+
+
+def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
+    avisos = []
+    for nombre, d in datos.items():
+        p = prev.get(nombre) or {}
+        vencida = d.get("codigo") in (401, 403) and d.get("fallo", 0) > d.get("actualizado", 0)
+        marcas = estado.setdefault("sesion", {})
+        if vencida and not marcas.get(nombre):
+            avisos.append(("sesion", aviso((f"Sesión vencida · {nombre}", f"Session expired · {nombre}"),
+                                           ("Inicia sesión de nuevo para ver tu uso y seguir con Fresh Start.",
+                                            "Sign in again to see your usage and keep Fresh Start working."), 4, "key")))
+        marcas[nombre] = vencida
+
+        for clave, umbrales, campo, reinicio, margen in (
+                ("uso", cfg["umbrales"], "sesion", "reinicio", 1800), ("semana", (90, 100), "semana", "reinicio_semana", 3600)):
+            r, valor = d.get(reinicio), d.get(campo)
+            if not r or r <= ahora or valor is None:
+                continue
+            registro = estado.setdefault(clave, {})
+            previo = registro.get(nombre)
+            base = previo["nivel"] if previo and abs(previo["ventana"] - r) < margen else 0
+            actual = nivel(valor, umbrales)
+            registro[nombre] = {"ventana": r, "nivel": max(base, actual)}
+            if previo is None or actual <= base:
+                continue
+            if clave == "uso":
+                titulo = tx(f"{nombre} llegó al límite", f"{nombre} hit its limit") if actual >= 100 \
+                    else tx(f"{nombre} al {actual} %", f"{nombre} at {actual}%")
+                avisos.append(("uso", aviso((titulo,) * 2,
+                                            (f"Sesión al {actual} %. Se reinicia a las {hm(r)}.", f"Session at {actual}%. Resets at {hm(r)}."),
+                                            5 if actual >= 100 else 4 if actual >= 95 else 3,
+                                            "rotating_light" if actual >= 100 else "chart_with_upwards_trend")))
+            else:
+                cuando_ = datetime.fromtimestamp(r).strftime("%a %H:%M")
+                avisos.append(("uso", aviso((f"{nombre}: semana al {actual} %", f"{nombre}: week at {actual}%"),
+                                            (f"Se reinicia el {cuando_}.", f"Resets {cuando_}."), 4, "calendar")))
+
+        listos = estado.setdefault("listo", {})
+        for r in {p.get("reinicio"), d.get("reinicio")}:
+            if not r or not (0 <= ahora - r < 2 * 3600) or listos.get(nombre, 0) >= r:
+                continue
+            listos[nombre] = r
+            if not lo_inicia_fresh(nombre, r, fresh):
+                avisos.append(("listo", aviso((f"Tu refresco está listo · {nombre}", f"Your refresh is ready · {nombre}"),
+                                             ("Tu ventana de 5 horas se reinició: vuelves a tener el 100 %.",
+                                              "Your 5-hour window reset: you're back to 100%."), 3, "sparkles")))
+    return avisos
+
+
+def revisar_avisos(prev, datos):
+    cfg = avisos_config()
+    if not cfg["activo"]:
+        return
+    fresh, ahora = config(), time.time()
+    avisos = con_estado_avisos(lambda estado: avisos_uso(cfg, estado, prev, datos, fresh, ahora))
+    for clave, aviso in avisos:
+        if cfg["eventos"].get(clave):
+            enviar(aviso, cfg)
+    if cfg["eventos"]["listo"]:
+        futuros = [d["reinicio"] for n, d in datos.items()
+                   if d.get("reinicio") and d["reinicio"] > ahora and not lo_inicia_fresh(n, d["reinicio"], fresh)]
+        armar_aviso(min(futuros) + 30 if futuros else None)
+
+
+def armar_aviso(cuando_):
+    if con_systemd():
+        armar(cuando_, "luse-aviso", "--avisos-revisar", "LUSE avisos")
+
+
+def comando_avisos(args):
+    es = IDIOMA.startswith("es")
+    cambios, accion = {}, args[0] if args and not args[0].startswith("--") else None
+    opciones = dict(zip(args[1 if accion else 0::2], args[2 if accion else 1::2]))
+    try:
+        for clave in ("servidor", "tema", "token"):
+            if f"--{clave}" in opciones:
+                cambios[clave] = opciones[f"--{clave}"]
+        if "--umbrales" in opciones:
+            cambios["umbrales"] = [int(u) for u in opciones["--umbrales"].split(",")]
+        if "--eventos" in opciones:
+            elegidos = {e.strip() for e in opciones["--eventos"].split(",")}
+            cambios["eventos"] = {e: e in elegidos for e in EVENTOS}
+        if accion in ("on", "off"):
+            cambios["activo"] = accion == "on"
+        elif accion not in (None, "probar", "test"):
+            raise ValueError
+    except ValueError:
+        print("Uso: ai-uso avisos [on|off|probar] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] "
+              f"[--eventos {','.join(EVENTOS)}]" if es else "Usage: ai-uso avisos [on|off|test] [--servidor URL] "
+              f"[--tema X] [--token X] [--umbrales 80,95,100] [--eventos {','.join(EVENTOS)}]", file=sys.stderr)
+        return 2
+    e = avisos_cambiar(cambios) if cambios else avisos_estado()
+    if accion in ("probar", "test"):
+        cfg = avisos_config()
+        if not cfg["tema"]:
+            print("Activa los avisos primero: ai-uso avisos on" if es else "Turn alerts on first: ai-uso avisos on",
+                  file=sys.stderr)
+            return 1
+        ok = publicar(aviso_prueba(), cfg)
+        print(("Aviso de prueba enviado" if ok else "No se pudo enviar el aviso") if es
+              else ("Test alert sent" if ok else "Could not send the alert"))
+        if not ok:
+            return 1
+    print(("Avisos: " + ("activos" if e["activo"] else "apagados")) if es else ("Alerts: " + ("on" if e["activo"] else "off")))
+    if e["enlace"]:
+        print(("Tema: " if es else "Topic: ") + e["tema"])
+        print(("Suscríbete en la app ntfy o abre " if es else "Subscribe in the ntfy app or open ") + e["enlace"])
+    print(("Umbrales: " if es else "Thresholds: ") + ", ".join(f"{u}%" for u in e["umbrales"]))
+    print(("Eventos: " if es else "Events: ") + ", ".join(k for k, v in e["eventos"].items() if v))
+    return 0
+
+
+def comando_servicios(args):
+    es = IDIOMA.startswith("es")
+    pares = list(zip(args[::2], [a.lower() for a in args[1::2]]))
+    if len(args) % 2 or any(n.capitalize() not in CLI or v not in ("on", "off") for n, v in pares):
+        print("Uso: ai-uso servicios [claude|codex on|off]..." if es
+              else "Usage: ai-uso services [claude|codex on|off]...", file=sys.stderr)
+        return 2
+    cambios = {n.capitalize(): v == "on" for n, v in pares}
+    estado = servicios(cambios)
+    for nombre, c in estado.items():
+        print(f"{nombre}: " + ("activo" if c["activa"] else "desactivado") if es
+              else f"{nombre}: " + ("on" if c["activa"] else "off"))
+    if any(estado[n]["activa"] != v for n, v in cambios.items()):
+        print("Debe quedar al menos un servicio activo" if es else "At least one service must stay on", file=sys.stderr)
+        return 1
+    return 0
 
 
 def linger_apagado():
@@ -479,9 +802,9 @@ def systemctl(*args):
         return None
 
 
-def armar(proximo):
-    nombre = f"luse-renovar-at-{int(proximo)}" if proximo else None
-    r = systemctl("list-units", "--plain", "--no-legend", "--all", "luse-renovar-at-*.timer")
+def armar(proximo, prefijo="luse-renovar", orden="--renovar", descripcion="LUSE Fresh Start"):
+    nombre = f"{prefijo}-at-{int(proximo)}" if proximo else None
+    r = systemctl("list-units", "--plain", "--no-legend", "--all", f"{prefijo}-at-*.timer")
     activos = [l.split()[0] for l in (r.stdout.splitlines() if r else []) if l.strip()]
     for unidad in activos:
         if unidad != f"{nombre}.timer":
@@ -491,8 +814,8 @@ def armar(proximo):
     cuando = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(max(proximo, time.time() + 5)))
     try:
         subprocess.run(["systemd-run", "--user", "-q", f"--unit={nombre}", f"--on-calendar={cuando}",
-                        "--timer-property=AccuracySec=1s", "--description=LUSE Fresh Start",
-                        os.path.abspath(sys.argv[0]), "--renovar"], capture_output=True, timeout=30)
+                        "--timer-property=AccuracySec=1s", f"--description={descripcion}",
+                        os.path.abspath(sys.argv[0]), orden], capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -548,7 +871,7 @@ def renovar_estado():
     dia = next((hoy + timedelta(days=i) for i in range(8)
                 if (hoy + timedelta(days=i)).weekday() in cfg["dias"]), hoy)
     return {**{k: cfg[k] for k in ("activo", "cuentas", "desde", "hasta", "dias")},
-            "disponibles": [n for n in CLI if sesion_iniciada(n)],
+            "disponibles": [n for n in CLI if activa(n) and sesion_iniciada(n)],
             "proximo": estado.get("proximo") if cfg["activo"] else None,
             "vista": [[a.timestamp(), b.timestamp()] for a, b in vista(cfg, dia)],
             "historial": (estado.get("historial") or [])[-10:]}
@@ -565,6 +888,8 @@ def renovar_config(texto):
     guardar(RENOVAR, cfg)
     if cfg != previo or cfg["activo"]:
         activar(cfg["activo"])
+    if cfg["activo"] != previo["activo"]:
+        avisar("estado", aviso_estado_renovar(cfg))
     return renovar_estado()
 
 
@@ -578,7 +903,7 @@ TERMINALES = (("KDE", ["konsole", "-e"]), ("GNOME", ["kgx", "--"]), ("GNOME", ["
 
 def cuentas():
     cfg = config()
-    return {n: {"sesion": sesion_iniciada(n), "cli": bool(binario(n, cfg))} for n in CLI}
+    return {n: {"sesion": sesion_iniciada(n), "cli": bool(binario(n, cfg)), "activa": activa(n)} for n in CLI}
 
 
 def iniciar_sesion(nombre):
@@ -614,7 +939,8 @@ def restablecer():
             subprocess.run([close_go, "off"], capture_output=True, timeout=60)
         except subprocess.TimeoutExpired:
             pass
-    for ruta in (RENOVAR, ESTADO, CACHE, LOCAL, RECURSOS):
+    armar_aviso(None)
+    for ruta in (RENOVAR, SERVICIOS, AVISOS, AVISOS_ESTADO, ESTADO, CACHE, LOCAL, RECURSOS):
         try:
             os.remove(ruta)
         except OSError:
@@ -677,6 +1003,33 @@ def ejecutar():
         return statusline()
     if len(sys.argv) > 1 and sys.argv[1] in ("fresh-start", "auto-inicio", "autoinicio"):
         sys.exit(auto_inicio(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in ("servicios", "services"):
+        sys.exit(comando_servicios(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in ("avisos", "alerts"):
+        sys.exit(comando_avisos(sys.argv[2:]))
+    if "--avisos-enviar" in sys.argv:
+        return publicar(json.loads(sys.argv[sys.argv.index("--avisos-enviar") + 1]), avisos_config())
+    if "--avisos-revisar" in sys.argv:
+        datos = leer(CACHE) or {}
+        return revisar_avisos(datos, datos)
+    if "--avisar" in sys.argv:
+        i = sys.argv.index("--avisar")
+        evento = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        if evento in ("closego-on", "closego-off"):
+            avisar("estado", aviso_close_go(evento == "closego-on"))
+        return
+    if "--avisos-estado" in sys.argv:
+        return print(json.dumps(avisos_estado()))
+    if "--avisos-probar" in sys.argv:
+        cfg = avisos_config()
+        return print(json.dumps({"ok": bool(cfg["tema"]) and publicar(aviso_prueba(), cfg)}))
+    if "--avisos-config" in sys.argv:
+        i = sys.argv.index("--avisos-config")
+        try:
+            cambios = json.loads(sys.argv[i + 1]) if i + 1 < len(sys.argv) else {}
+        except ValueError:
+            cambios = {}
+        return print(json.dumps(avisos_cambiar(cambios if isinstance(cambios, dict) else {})))
     if "--renovar-demonio" in sys.argv:
         return demonio()
     if "--renovar" in sys.argv:
@@ -689,6 +1042,13 @@ def ejecutar():
         return print(json.dumps(renovar_config(sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}")))
     if "--cuentas" in sys.argv:
         return print(json.dumps(cuentas()))
+    if "--servicios" in sys.argv:
+        i = sys.argv.index("--servicios")
+        try:
+            cambios = json.loads(sys.argv[i + 1]) if i + 1 < len(sys.argv) else {}
+        except ValueError:
+            cambios = {}
+        return print(json.dumps(servicios(cambios if isinstance(cambios, dict) else {})))
     if "--iniciar-sesion" in sys.argv:
         i = sys.argv.index("--iniciar-sesion")
         return print(json.dumps(iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")))
@@ -747,7 +1107,7 @@ def consultar(red=True):
     cuentas = (("Claude", claude, CLAUDE_AUTH, leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken")),
                ("Codex", codex, CODEX_AUTH, leer(CODEX_AUTH, "tokens", "access_token")))
     for nombre, fn, auth, sesion in cuentas:
-        if not sesion and not (nombre == "Claude" and local):
+        if not activa(nombre) or (not sesion and not (nombre == "Claude" and local)):
             continue
         anterior = prev.get(nombre, {})
         if nombre == "Claude" and local and ahora - local.get("actualizado", 0) < LOCAL_VIGENTE \
@@ -769,6 +1129,7 @@ def consultar(red=True):
                              "codigo": getattr(e, "code", None)}
     if red:
         guardar(CACHE, datos)
+        revisar_avisos(prev, datos)
     return {n: {**vencidas(d, ahora), "viejo": ahora - d.get("actualizado", 0) > VIEJO} for n, d in datos.items()}
 
 

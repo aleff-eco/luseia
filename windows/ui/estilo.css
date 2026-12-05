@@ -61,6 +61,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 
 .cabecera { display: flex; align-items: center; gap: 4px; margin-bottom: 14px; }
 .cabecera h1 { flex: 1; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+.logo-cabecera { width: 18px; height: 18px; flex: none; border-radius: 4px; margin-right: 3px; }
 
 .icono {
   width: 32px; height: 32px;
@@ -104,7 +105,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .fila { display: flex; align-items: center; gap: 12px; }
 .fila-icono { width: 32px; height: 32px; display: grid; place-items: center; transition: color var(--duracion) ease-out; }
 .fila-icono svg { fill: none; }
-#icono-closego svg { fill: currentColor; stroke: none; }
+#icono-closego svg, #icono-renovar svg { fill: currentColor; stroke: none; }
 .fila-icono.activo { color: var(--acento); }
 .fila-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fila-texto strong { font-weight: 600; }
@@ -141,6 +142,10 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 
 h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0.02em; margin-top: 4px; }
 .nota { font-size: 11.5px; color: var(--suave); max-width: 65ch; text-wrap: pretty; }
+.avisos-detalle { display: flex; flex-direction: column; gap: 10px; }
+.tema-acciones { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.tema-acciones code { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; font-size: 11.5px; }
+.tema-acciones .chip { padding-inline: 8px; }
 
 .ajuste { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 

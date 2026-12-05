@@ -42,6 +42,18 @@ pub fn preferencias() -> PathBuf {
     config().join("ui.json")
 }
 
+pub fn servicios() -> PathBuf {
+    config().join("servicios.json")
+}
+
+pub fn avisos() -> PathBuf {
+    config().join("avisos.json")
+}
+
+pub fn avisos_estado() -> PathBuf {
+    cache().join("avisos.json")
+}
+
 pub fn tapa() -> PathBuf {
     config().join("tapa.json")
 }

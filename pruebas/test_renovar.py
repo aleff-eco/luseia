@@ -42,6 +42,37 @@ class Validar(unittest.TestCase):
                          (7, 18, [0, 4], True, True))
 
 
+class Cuentas(unittest.TestCase):
+    def setUp(self):
+        self.sesiones, self.servicios, self.guardado = set(), {}, {}
+        self.originales = ai.sesion_iniciada, ai.leer
+        ai.sesion_iniciada = lambda n: n in self.sesiones
+        ai.leer = lambda ruta, *_: self.servicios if ruta == ai.SERVICIOS else self.guardado
+
+    def tearDown(self):
+        ai.sesion_iniciada, ai.leer = self.originales
+
+    def elegidas(self):
+        return {n for n, v in ai.config()["cuentas"].items() if v}
+
+    def test_por_defecto_segun_sesiones(self):
+        for sesiones, esperado in (((), {"Claude"}), (("Codex",), {"Codex"}), (("Claude", "Codex"), {"Claude", "Codex"})):
+            with self.subTest(sesiones):
+                self.sesiones = set(sesiones)
+                self.assertEqual(self.elegidas(), esperado)
+
+    def test_servicio_desactivado(self):
+        self.sesiones, self.servicios = {"Claude", "Codex"}, {"Codex": False}
+        self.assertEqual(self.elegidas(), {"Claude"})
+        self.assertFalse(ai.activa("Codex"))
+
+    def test_respeta_lo_elegido(self):
+        self.sesiones = {"Claude", "Codex"}
+        self.guardado = ai.validar({"cuentas": {"Codex": False}}, ai.config())
+        self.assertTrue(self.guardado["elegidas"])
+        self.assertEqual(self.elegidas(), {"Claude"})
+
+
 class Resultados(unittest.TestCase):
     def setUp(self):
         self.recibido = []

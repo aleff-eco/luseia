@@ -12,6 +12,7 @@
       <button id="volver" class="icono" hidden aria-label="Volver">
         <svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>
       </button>
+      <img id="logo-luse" class="logo-cabecera" alt="">
       <h1 id="titulo">LUSE</h1>
       <button id="refrescar" class="icono" aria-label="Actualizar">
         <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" /></svg>
@@ -35,9 +36,7 @@
           <button class="interruptor" id="closego" role="switch" aria-checked="false" aria-label="Close & Go"></button>
         </div>
         <div class="fila">
-          <span class="fila-icono">
-            <svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" /><path d="M8 6.5V9l1.6 1.2M6.5 1.5h3M8 1.5V4" /></svg>
-          </span>
+          <span class="fila-icono" id="icono-renovar"></span>
           <div class="fila-texto">
             <strong data-t="autoInicio">Fresh Start</strong>
             <small id="renovar-resumen">Arranca tu cuota antes de trabajar</small>
@@ -62,12 +61,22 @@
     </section>
 
     <section id="ajustes" class="pagina" hidden>
+      <h2 data-t="servicios">Servicios</h2>
+      <div class="filas" id="servicios-config"></div>
+
       <h2 data-t="apariencia">Apariencia</h2>
       <div class="ajuste">
         <span data-t="mostrar">Mostrar</span>
         <div class="segmentado" id="modo">
           <button data-valor="usado" data-t="usado">Usado</button>
           <button data-valor="libre" data-t="libre">Libre</button>
+        </div>
+      </div>
+      <div class="ajuste">
+        <span data-t="panel">Panel</span>
+        <div class="segmentado" id="panel">
+          <button data-valor="numero" data-t="numero">Número</button>
+          <button data-valor="circulo" data-t="circulo">Círculo</button>
         </div>
       </div>
       <div class="ajuste">
@@ -107,6 +116,33 @@
       </div>
       <p id="vista" class="nota numeros"></p>
       <p id="historial" class="nota"></p>
+
+      <h2 data-t="avisos">Avisos</h2>
+      <div class="fila">
+        <span class="fila-icono" id="icono-avisos">
+          <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
+        </span>
+        <div class="fila-texto">
+          <strong data-t="avisosCelular">Avisos al celular</strong>
+          <small data-t="avisosNtfy">Con la app gratuita ntfy</small>
+        </div>
+        <button class="interruptor" id="avisos" role="switch" aria-checked="false" aria-label="Avisos al celular"></button>
+      </div>
+      <div id="avisos-detalle" class="avisos-detalle" hidden>
+        <div class="ajuste">
+          <span data-t="tema">Tema</span>
+          <div class="tema-acciones">
+            <code id="tema"></code>
+            <button class="chip" id="copiar-tema" data-t="copiar">Copiar</button>
+            <button class="chip" id="probar-avisos" data-t="probar">Probar</button>
+          </div>
+        </div>
+        <p class="nota" data-t="notaNtfy">Instala ntfy en tu celular y suscríbete a este tema.</p>
+        <div class="ajuste">
+          <span data-t="avisarAl">Avisar al</span>
+          <div class="chips" id="umbrales"></div>
+        </div>
+      </div>
 
       <h2 data-t="restablecer">Restablecer</h2>
       <div class="ajuste">
