@@ -28,7 +28,7 @@
 - **Close & Go**: cierra la tapa sin que la laptop se suspenda.
 - **Recursos**: CPU, RAM y GPU del sistema y de LUSE; cada métrica se activa o desactiva por separado.
 - **Configuración en el propio panel** con el botón de engranaje, y un botón **Restablecer** por si algo falla.
-- **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión, el panel muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
+- **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión o se venció, el panel lo indica y muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
 - Dos diseños (número o círculo con el logo) y porcentaje usado o libre.
 - Ligero: sin dependencias externas de Python, con caché y respeto de los límites de consulta.
 - En español o inglés según el idioma del sistema.
@@ -193,6 +193,14 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 ```
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al publicar una etiqueta `v*` crea el release con el instalador.
+
+## Novedades de la 1.1.1
+
+- Nuevo logo de LUSE.
+- El auto-inicio pasa a llamarse **Fresh Start** (`ai-uso fresh-start`; `ai-uso auto-inicio` sigue funcionando).
+- Si una sesión vence, el panel lo dice («Sesión vencida») y ofrece el botón **Iniciar sesión**.
+- Close & Go apaga la pantalla al cerrar la tapa en Windows y GNOME, salvo con monitor externo.
+- CI más rápido y dependencias actualizadas.
 
 ## Novedades de la 1.1.0
 

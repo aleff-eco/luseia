@@ -6,7 +6,7 @@ const TEXTOS = es ? {
     cabecera: 'LUSE', configuracion: 'Configuración', sesion: 'Sesión', semana: 'Semana',
     restablecer: 'Restablecer', confirmar: 'Confirmar', restablecerAyuda: 'Si algo deja de funcionar, vuelve a empezar desde cero.',
     restablecerAviso: 'Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.',
-    ahora: 'Ahora', hace: m => `Hace ${m} min`, sinConexion: 'Sin conexión', sinDatos: 'Sin datos',
+    ahora: 'Ahora', hace: m => `Hace ${m} min`, sinConexion: 'Sin conexión', sinDatos: 'Sin datos', sesionVencida: 'Sesión vencida',
     resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
     sinSesion: 'Sin sesión', cliNoInstalada: 'CLI no instalada', iniciarSesion: 'Iniciar sesión', instalar: 'Instalar',
@@ -14,7 +14,7 @@ const TEXTOS = es ? {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
     restablecerAviso: 'Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.',
-    ahora: 'Now', hace: m => `${m} min ago`, sinConexion: 'Offline', sinDatos: 'No data',
+    ahora: 'Now', hace: m => `${m} min ago`, sinConexion: 'Offline', sinDatos: 'No data', sesionVencida: 'Session expired',
     resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
@@ -61,7 +61,11 @@ const valor = v => !finito(v) ? null : estado.prefs.libre ? 100 - v : v;
 const pct = v => finito(valor(v)) ? `${Math.round(valor(v))}%` : '–';
 const tono = v => !finito(v) ? '' : v >= 95 ? 'critico' : v >= 80 ? 'aviso' : '';
 
+const vencida = d => (d.codigo === 401 || d.codigo === 403) && !(d.actualizado > (d.fallo ?? 0));
+
 function hace(d) {
+    if (vencida(d))
+        return TEXTOS.sesionVencida;
     if (d.viejo)
         return TEXTOS.sinConexion;
     if (!finito(d.actualizado))
@@ -91,7 +95,13 @@ function pintarServicios() {
         logo.innerHTML = estado.logos[nombre] || '';
         const titulo = elemento('div', 'servicio-nombre');
         titulo.append(elemento('strong', '', nombre), elemento('small', '', hace(d)));
-        cabecera.append(logo, titulo, elemento('span', 'porcentaje', pct(d.sesion)));
+        cabecera.append(logo, titulo);
+        if (vencida(d)) {
+            const boton = elemento('button', 'chip acceso-boton', TEXTOS.iniciarSesion);
+            boton.onclick = () => iniciarSesion(nombre);
+            cabecera.append(boton);
+        }
+        cabecera.append(elemento('span', 'porcentaje', pct(d.sesion)));
         tarjeta.append(cabecera);
         for (const [etiqueta, clave, reinicio] of [[TEXTOS.sesion, 'sesion', 'reinicio'], [TEXTOS.semana, 'semana', 'reinicio_semana']]) {
             const limite = elemento('div', 'limite');

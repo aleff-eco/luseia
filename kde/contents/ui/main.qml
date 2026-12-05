@@ -46,7 +46,11 @@ PlasmoidItem {
         const hora = fecha.toLocaleString(Qt.locale(Qt.locale().uiLanguages[0] || ""), d > 0 ? "ddd HH:mm" : "HH:mm")
         return (d > 0 ? d + " d " + h + " h" : h > 0 ? h + " h " + m % 60 + " min" : m + " min") + " · " + hora
     }
+    function vencida(d) {
+        return (d.codigo === 401 || d.codigo === 403) && (!d.actualizado || (d.fallo || 0) > d.actualizado)
+    }
     function hace(d) {
+        if (vencida(d)) return t("Sesión vencida", "Session expired")
         if (d.viejo) return t("Sin conexión", "Offline")
         if (!d.actualizado) return t("Sin datos", "No data")
         const m = Math.round((ahora - d.actualizado) / 60)
@@ -498,6 +502,11 @@ PlasmoidItem {
                                 }
                             }
                             Item { Layout.fillWidth: true }
+                            PlasmaComponents.Button {
+                                visible: root.vencida(tarjeta.d)
+                                text: root.t("Iniciar sesión", "Sign in")
+                                onClicked: root.ai("--iniciar-sesion " + tarjeta.modelData)
+                            }
                             PlasmaComponents.Label {
                                 text: root.pct(tarjeta.d.sesion)
                                 font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.6
