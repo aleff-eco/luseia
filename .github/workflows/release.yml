@@ -8,7 +8,26 @@ permissions:
   contents: write
 
 jobs:
+  borrador:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.crear.outputs.id }}
+    steps:
+      - id: crear
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          if [ -z "$id" ]; then
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="LUSE $TAG" \
+              -f body="Instalador para Windows 10 y 11. En Linux, instala desde el repositorio con install.sh." \
+              -F draft=true --jq .id)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: borrador
     runs-on: windows-latest
     strategy:
       matrix:
@@ -30,8 +49,5 @@ jobs:
         with:
           projectPath: windows/app
           tauriScript: npx --yes @tauri-apps/cli@2.13.0
-          tagName: ${{ github.ref_name }}
-          releaseName: LUSE ${{ github.ref_name }}
-          releaseBody: Instalador para Windows 10 y 11. En Linux, instala desde el repositorio con install.sh.
-          releaseDraft: true
+          releaseId: ${{ needs.borrador.outputs.id }}
           args: --target ${{ matrix.target }}
