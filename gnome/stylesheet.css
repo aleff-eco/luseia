@@ -309,7 +309,76 @@
     padding: 0 2px;
 }
 
-.ai-uso-account-actions {
-    spacing: 4px;
-    padding-left: 22px;
+.ai-uso-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background-color: rgba(53, 132, 228, 0.24);
+    font-size: 0.82em;
+    font-weight: bold;
+    text-align: center;
+}
+
+.ai-uso-account {
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+}
+
+.ai-uso-account.ai-uso-drop-before {
+    border-top-color: #3584e4;
+}
+
+.ai-uso-account.ai-uso-drop-after {
+    border-bottom-color: #3584e4;
+}
+
+.ai-uso-drag-handle {
+    padding: 6px 2px;
+    border-radius: 6px;
+    color: rgba(127, 127, 127, 0.9);
+}
+
+.ai-uso-drag-handle:hover,
+.ai-uso-drag-handle:focus {
+    background-color: rgba(127, 127, 127, 0.16);
+}
+
+.ai-uso-account-detail {
+    spacing: 6px;
+}
+
+.ai-uso-account-menu {
+    margin: 2px 0 6px 68px;
+    padding: 6px 0;
+    border-radius: 12px;
+    background-color: rgba(127, 127, 127, 0.12);
+}
+
+.ai-uso-account-menu-item {
+    padding: 8px 12px;
+    border-radius: 0;
+}
+
+.ai-uso-account-menu-item:hover,
+.ai-uso-account-menu-item:focus {
+    background-color: rgba(127, 127, 127, 0.16);
+}
+
+.ai-uso-account-menu-item-box {
+    spacing: 12px;
+}
+
+.ai-uso-account-menu-separator {
+    height: 1px;
+    margin: 6px 0;
+    background-color: rgba(127, 127, 127, 0.24);
+}
+
+.ai-uso-account-confirm {
+    spacing: 6px;
+    margin: 2px 0 6px 68px;
+}
+
+.ai-uso-account-confirm .ai-uso-chip {
+    padding: 0 10px;
 }

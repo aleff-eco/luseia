@@ -20,6 +20,8 @@ PlasmoidItem {
     property var avisos: ({})
     property string prueba: ""
     property string errorSesion: ""
+    property int origenArrastre: -1
+    property int destinoArrastre: -1
     readonly property var sinSesion: Object.keys(cuentas).filter(n => cuentas[n].activa !== false && !cuentas[n].sesion && servicios.indexOf(n) < 0)
     readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
@@ -424,11 +426,7 @@ PlasmoidItem {
         property string subtitulo
         property bool activo: false
         property bool bloqueado: false
-        property bool editando: false
-        property string alias
-        property string ayuda
         signal cambiado(bool valor)
-        signal renombrado(string texto)
         Layout.fillWidth: true
         spacing: Kirigami.Units.largeSpacing
         Item {
@@ -446,19 +444,8 @@ PlasmoidItem {
             spacing: 0
             Layout.fillWidth: true
             PlasmaComponents.Label {
-                visible: !fila.editando
                 text: fila.titulo
                 font.weight: Font.DemiBold
-            }
-            PlasmaComponents.TextField {
-                visible: fila.editando
-                Layout.fillWidth: true
-                placeholderText: fila.ayuda
-                maximumLength: 24
-                onVisibleChanged: if (visible) { text = fila.alias; forceActiveFocus(); selectAll() }
-                onAccepted: { fila.renombrado(text); fila.editando = false }
-                onActiveFocusChanged: if (!activeFocus && fila.editando) { fila.renombrado(text); fila.editando = false }
-                Keys.onEscapePressed: fila.editando = false
             }
             PlasmaComponents.Label {
                 text: fila.subtitulo
@@ -801,86 +788,205 @@ PlasmoidItem {
                         Layout.fillWidth: true
                     }
                     Repeater {
+                        id: repetidorCuentas
                         model: Object.keys(root.cuentas)
                         ColumnLayout {
                             id: filaCuenta
                             required property string modelData
                             required property int index
                             readonly property var c: root.cuentas[modelData] || {}
-                            readonly property bool principal: Object.keys(root.cuentas).some(n => root.cuentas[n].servicio === c.servicio && root.cuentas[n].predeterminada)
+                            readonly property int total: Object.keys(root.cuentas).length
+                            readonly property bool usable: c.sesion === true && !c.predeterminada && Object.keys(root.cuentas).some(n => root.cuentas[n].servicio === c.servicio && root.cuentas[n].predeterminada)
+                            property bool editando: false
                             property bool confirmar: false
                             Layout.fillWidth: true
-                            spacing: 0
-                            Fila {
-                                id: filaDatos
-                                alias: filaCuenta.c.alias || ""
-                                ayuda: filaCuenta.c.original || ""
-                                onRenombrado: texto => root.editarCuenta(filaCuenta.modelData, { alias: texto })
-                                fuente: root.iconos + (filaCuenta.c.servicio || "claude").toLowerCase() + "-symbolic.svg"
-                                titulo: filaCuenta.c.servicio + "  " + (filaCuenta.c.iniciales || "")
-                                subtitulo: !filaCuenta.c.sesion ? root.t("Sin sesión", "Signed out")
-                                    : (filaCuenta.c.nombre || "") + (filaCuenta.c.plan ? " · " + filaCuenta.c.plan : "")
-                                activo: filaCuenta.c.activa !== false
-                                bloqueado: activo && Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length < 2
-                                onCambiado: valor => {
-                                    const cambios = {}
-                                    cambios[filaCuenta.modelData] = valor
-                                    root.ai("--activar-cuentas " + root.json(cambios))
-                                }
+                            spacing: Kirigami.Units.smallSpacing
+
+                            readonly property bool lineaArriba: root.origenArrastre >= 0 && root.destinoArrastre === index && index !== root.origenArrastre && index !== root.origenArrastre + 1
+                            readonly property bool lineaAbajo: root.origenArrastre >= 0 && root.destinoArrastre === total && index === total - 1 && index !== root.origenArrastre
+                            opacity: root.origenArrastre === index ? 0.5 : 1
+
+                            function mover(paso) {
+                                const ids = Object.keys(root.cuentas)
+                                ids.splice(index + paso, 0, ids.splice(index, 1)[0])
+                                root.ai("--ordenar-cuentas " + root.json(ids))
+                            }
+                            function renombrar(texto) {
+                                editando = false
+                                root.editarCuenta(modelData, { alias: texto })
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 2
+                                color: filaCuenta.lineaArriba ? Kirigami.Theme.highlightColor : "transparent"
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                Repeater {
-                                    model: [["go-up-symbolic", root.t("Subir", "Move up"), -1], ["go-down-symbolic", root.t("Bajar", "Move down"), 1]]
-                                    PlasmaComponents.ToolButton {
-                                        id: flecha
-                                        required property var modelData
-                                        readonly property int destino: filaCuenta.index + modelData[2]
-                                        icon.name: modelData[0]
-                                        enabled: destino >= 0 && destino < Object.keys(root.cuentas).length
-                                        PlasmaComponents.ToolTip { text: flecha.modelData[1] }
-                                        onClicked: {
-                                            const ids = Object.keys(root.cuentas)
-                                            ids.splice(destino, 0, ids.splice(filaCuenta.index, 1)[0])
-                                            root.ai("--ordenar-cuentas " + root.json(ids))
+                                spacing: Kirigami.Units.largeSpacing
+                                Kirigami.Icon {
+                                    source: "drag-handle-symbolic"
+                                    implicitWidth: Kirigami.Units.iconSizes.small
+                                    implicitHeight: implicitWidth
+                                    opacity: asa.containsMouse || activeFocus ? 1 : 0.5
+                                    activeFocusOnTab: true
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: root.t("Arrastrar para ordenar", "Drag to reorder")
+                                    Keys.onUpPressed: if (filaCuenta.index > 0) filaCuenta.mover(-1)
+                                    Keys.onDownPressed: if (filaCuenta.index < filaCuenta.total - 1) filaCuenta.mover(1)
+                                    MouseArea {
+                                        id: asa
+                                        anchors.fill: parent
+                                        anchors.margins: -Kirigami.Units.smallSpacing
+                                        hoverEnabled: true
+                                        preventStealing: true
+                                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                        onPressed: {
+                                            root.origenArrastre = filaCuenta.index
+                                            root.destinoArrastre = filaCuenta.index
+                                        }
+                                        onPositionChanged: mouse => {
+                                            if (!pressed) return
+                                            const y = mapToItem(filaCuenta.parent, mouse.x, mouse.y).y
+                                            let destino = 0
+                                            for (let i = 0; i < repetidorCuentas.count; i++) {
+                                                const fila = repetidorCuentas.itemAt(i)
+                                                if (y > fila.y + fila.height / 2) destino = i + 1
+                                            }
+                                            root.destinoArrastre = destino
+                                        }
+                                        onReleased: {
+                                            const destino = root.destinoArrastre > root.origenArrastre ? root.destinoArrastre - 1 : root.destinoArrastre
+                                            const paso = destino - root.origenArrastre
+                                            root.origenArrastre = -1
+                                            if (paso !== 0) filaCuenta.mover(paso)
+                                        }
+                                        onCanceled: root.origenArrastre = -1
+                                    }
+                                }
+                                Rectangle {
+                                    implicitWidth: Kirigami.Units.iconSizes.medium
+                                    implicitHeight: implicitWidth
+                                    radius: width / 2
+                                    color: Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.22)
+                                    opacity: filaCuenta.c.activa === false ? 0.5 : 1
+                                    PlasmaComponents.Label {
+                                        anchors.centerIn: parent
+                                        text: filaCuenta.c.iniciales || ""
+                                        font.weight: Font.DemiBold
+                                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                    }
+                                }
+                                ColumnLayout {
+                                    spacing: 0
+                                    Layout.fillWidth: true
+                                    PlasmaComponents.Label {
+                                        visible: !filaCuenta.editando
+                                        text: filaCuenta.c.nombre || filaCuenta.modelData
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    PlasmaComponents.TextField {
+                                        visible: filaCuenta.editando
+                                        Layout.fillWidth: true
+                                        placeholderText: filaCuenta.c.original || ""
+                                        maximumLength: 24
+                                        onVisibleChanged: if (visible) { text = filaCuenta.c.alias || ""; forceActiveFocus(); selectAll() }
+                                        onAccepted: filaCuenta.renombrar(text)
+                                        onActiveFocusChanged: if (!activeFocus && filaCuenta.editando) filaCuenta.renombrar(text)
+                                        Keys.onEscapePressed: filaCuenta.editando = false
+                                    }
+                                    RowLayout {
+                                        spacing: Kirigami.Units.smallSpacing
+                                        PlasmaComponents.Label {
+                                            text: [filaCuenta.c.servicio, filaCuenta.c.sesion ? filaCuenta.c.plan : root.t("Sin sesión", "Signed out")].filter(Boolean).join(" · ")
+                                            font: Kirigami.Theme.smallFont
+                                            opacity: 0.7
+                                        }
+                                        Kirigami.Icon {
+                                            visible: filaCuenta.c.barra === false
+                                            source: "view-hidden-symbolic"
+                                            implicitWidth: Kirigami.Units.iconSizes.small
+                                            implicitHeight: implicitWidth
+                                            opacity: 0.7
                                         }
                                     }
                                 }
-                                PlasmaComponents.ToolButton {
-                                    icon.name: filaCuenta.c.barra === false ? "view-hidden-symbolic" : "view-visible-symbolic"
-                                    opacity: filaCuenta.c.barra === false ? 0.6 : 1
-                                    PlasmaComponents.ToolTip { text: root.t("Mostrar en la barra", "Show in panel") }
-                                    onClicked: root.editarCuenta(filaCuenta.modelData, { barra: filaCuenta.c.barra === false })
-                                }
-                                PlasmaComponents.ToolButton {
-                                    icon.name: "edit-rename-symbolic"
-                                    PlasmaComponents.ToolTip { text: root.t("Cambiar nombre", "Rename") }
-                                    onClicked: filaDatos.editando = true
-                                }
-                                Item { Layout.fillWidth: true }
-                                PlasmaComponents.ToolButton {
-                                    visible: !filaCuenta.c.sesion
-                                    text: root.t("Iniciar sesión", "Sign in")
-                                    onClicked: root.ai("--iniciar-sesion " + filaCuenta.modelData)
-                                }
-                                PlasmaComponents.ToolButton {
-                                    visible: filaCuenta.c.sesion === true && !filaCuenta.c.predeterminada && filaCuenta.principal
-                                    text: root.t("Usar", "Use")
-                                    PlasmaComponents.ToolTip { text: root.t("Hacerla la cuenta de la terminal", "Make it the terminal account") }
-                                    onClicked: root.ai("--usar-cuenta " + filaCuenta.modelData)
-                                }
-                                PlasmaComponents.ToolButton {
-                                    text: filaCuenta.confirmar ? root.t("Confirmar", "Confirm") : root.t("Eliminar", "Remove")
-                                    icon.name: filaCuenta.confirmar ? "dialog-warning-symbolic" : "list-remove-symbolic"
-                                    onClicked: {
-                                        if (filaCuenta.confirmar) root.ai("--eliminar-cuenta " + filaCuenta.modelData)
-                                        else cancelarEliminar.restart()
-                                        filaCuenta.confirmar = !filaCuenta.confirmar
+                                PlasmaComponents.Switch {
+                                    checked: filaCuenta.c.activa !== false
+                                    enabled: !checked || Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length > 1
+                                    onToggled: {
+                                        const cambios = {}
+                                        cambios[filaCuenta.modelData] = checked
+                                        root.ai("--activar-cuentas " + root.json(cambios))
                                     }
-                                    Timer {
-                                        id: cancelarEliminar
-                                        interval: 5000
-                                        onTriggered: filaCuenta.confirmar = false
+                                }
+                                PlasmaComponents.ToolButton {
+                                    id: masOpciones
+                                    icon.name: "overflow-menu"
+                                    Accessible.name: root.t("Más opciones", "More options")
+                                    PlasmaComponents.ToolTip { text: root.t("Más opciones", "More options") }
+                                    onClicked: menuCuenta.popup(masOpciones, 0, masOpciones.height)
+                                    PlasmaComponents.Menu {
+                                        id: menuCuenta
+                                        PlasmaComponents.MenuItem {
+                                            text: root.t("Cambiar nombre", "Rename")
+                                            icon.name: "edit-rename"
+                                            onTriggered: filaCuenta.editando = true
+                                        }
+                                        PlasmaComponents.MenuItem {
+                                            text: filaCuenta.c.barra === false ? root.t("Mostrar en la barra", "Show in panel") : root.t("Ocultar de la barra", "Hide from panel")
+                                            icon.name: filaCuenta.c.barra === false ? "view-visible" : "view-hidden"
+                                            onTriggered: root.editarCuenta(filaCuenta.modelData, { barra: filaCuenta.c.barra === false })
+                                        }
+                                        PlasmaComponents.MenuSeparator {}
+                                        PlasmaComponents.MenuItem {
+                                            visible: !filaCuenta.c.sesion
+                                            height: visible ? implicitHeight : 0
+                                            text: root.t("Iniciar sesión", "Sign in")
+                                            icon.name: "user-identity"
+                                            onTriggered: root.ai("--iniciar-sesion " + filaCuenta.modelData)
+                                        }
+                                        PlasmaComponents.MenuItem {
+                                            visible: filaCuenta.usable
+                                            height: visible ? implicitHeight : 0
+                                            text: root.t("Usar en la terminal", "Use in terminal")
+                                            icon.name: "utilities-terminal"
+                                            onTriggered: root.ai("--usar-cuenta " + filaCuenta.modelData)
+                                        }
+                                        PlasmaComponents.MenuItem {
+                                            text: root.t("Cerrar sesión y quitar", "Sign out and remove")
+                                            icon.name: "system-log-out"
+                                            onTriggered: filaCuenta.confirmar = true
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                visible: filaCuenta.lineaAbajo
+                                Layout.fillWidth: true
+                                implicitHeight: 2
+                                color: Kirigami.Theme.highlightColor
+                            }
+                            RowLayout {
+                                visible: filaCuenta.confirmar
+                                Layout.fillWidth: true
+                                Layout.leftMargin: Kirigami.Units.iconSizes.small + Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing * 2
+                                PlasmaComponents.Label {
+                                    text: root.t("¿Cerrar sesión y quitar la cuenta?", "Sign out and remove this account?")
+                                    font: Kirigami.Theme.smallFont
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                                PlasmaComponents.ToolButton {
+                                    text: root.t("Cancelar", "Cancel")
+                                    onClicked: filaCuenta.confirmar = false
+                                }
+                                PlasmaComponents.ToolButton {
+                                    text: root.t("Quitar", "Remove")
+                                    onClicked: {
+                                        filaCuenta.confirmar = false
+                                        root.ai("--eliminar-cuenta " + filaCuenta.modelData)
                                     }
                                 }
                             }
