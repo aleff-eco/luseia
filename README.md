@@ -18,7 +18,7 @@
 <p align="center">
   <img src="docs/panel.png" width="300" alt="Panel de LUSE con el uso de Claude y Codex, Close &amp; Go, Fresh Start y recursos">
   &nbsp;&nbsp;
-  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE en pestañas: General, Fresh Start y Avisos">
+  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE, pestaña General: servicios, apariencia, recursos y restablecer">
 </p>
 
 ## Características
@@ -107,6 +107,8 @@ La ventana de 5 horas empieza con tu primer mensaje. Si empiezas a trabajar a la
 
 Configúralo en la pestaña **Fresh Start** del engranaje:
 
+<p align="center"><img src="docs/fresh-start.png" width="300" alt="Pestaña Fresh Start: cuentas, horario, días y ventanas"></p>
+
 | Opción | Qué hace |
 |---|---|
 | Cuentas | Claude, Codex o ambas. Por defecto, las que tienen sesión iniciada; si eliges a mano, se respeta tu elección |
@@ -143,6 +145,10 @@ LUSE puede avisarte en el celular con [ntfy](https://ntfy.sh), una app gratuita 
 1. Instala ntfy en tu celular.
 2. En la pestaña **Avisos** de la configuración activa **Avisos al celular** (o `ai-uso avisos on`). LUSE crea un tema privado al azar, por ejemplo `luse-4ab1dd81c43fa929208e`, y envía un aviso de prueba.
 3. En la app pulsa **+**, escribe ese tema y suscríbete. Desde el panel puedes copiarlo o volver a probar.
+
+<p align="center"><img src="docs/avisos.png" width="300" alt="Pestaña Avisos: tema de ntfy, umbrales de uso y eventos"></p>
+
+En la misma pestaña eliges los umbrales de uso y de qué eventos quieres enterarte.
 
 | Aviso | Cuándo llega |
 |---|---|
