@@ -29,8 +29,12 @@ const ETIQUETAS_EN = {
     restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
     servicios: 'Services', panel: 'Tray', numero: 'Number', circulo: 'Circle',
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
-    notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', avisarAl: 'Alert at',
+    notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
 };
+const EVENTOS = es
+    ? [['estado', 'Cambios'], ['fresh', 'Inicios'], ['fallo', 'Fallos'], ['uso', 'Uso'], ['listo', 'Listo'], ['sesion', 'Sesión']]
+    : [['estado', 'Changes'], ['fresh', 'Starts'], ['fallo', 'Failures'], ['uso', 'Usage'], ['listo', 'Ready'], ['sesion', 'Session']];
+const PESTANAS = ['general', 'fresh', 'avisos'];
 
 const $ = id => document.getElementById(id);
 const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false, cuentas: {}};
@@ -169,6 +173,7 @@ function interruptor(id, activo) {
 function pintarRenovar() {
     const r = estado.renovar;
     interruptor('renovar', r.activo);
+    interruptor('renovar-config', r.activo);
     interruptor('despertar', r.despertar);
     $('renovar').closest('.fila').querySelector('.fila-icono').classList.toggle('activo', Boolean(r.activo));
     $('renovar-resumen').textContent = !r.activo ? TEXTOS.resumen : r.proximo ? TEXTOS.proximo(cuando(r.proximo)) : TEXTOS.sinPendientes;
@@ -220,6 +225,12 @@ function pintarAvisos() {
             const elegidos = avisos.umbrales || [];
             cambiarAvisos({umbrales: elegidos.includes(nivel) ? elegidos.filter(n => n !== nivel) : [...elegidos, nivel].sort((a, b) => a - b)});
         };
+        return chip;
+    }));
+    $('eventos').replaceChildren(...EVENTOS.map(([clave, etiqueta]) => {
+        const chip = elemento('button', 'chip', etiqueta);
+        chip.setAttribute('aria-pressed', String(avisos.eventos?.[clave] === true));
+        chip.onclick = () => cambiarAvisos({eventos: {[clave]: avisos.eventos?.[clave] !== true}});
         return chip;
     }));
     ajustarAlto();
@@ -275,7 +286,11 @@ async function cambiarRenovar(cambios) {
 
 async function cambiarAvisos(cambios) {
     const anterior = estado.avisos;
-    estado.avisos = {...estado.avisos, ...cambios};
+    estado.avisos = {
+        ...estado.avisos,
+        ...cambios,
+        ...(cambios.eventos ? {eventos: {...estado.avisos.eventos, ...cambios.eventos}} : {}),
+    };
     pintarAvisos();
     try {
         estado.avisos = await invoke('avisos_config', {cambios});
@@ -327,6 +342,20 @@ let ajustePendiente = 0;
 function ajustarAlto() {
     cancelAnimationFrame(ajustePendiente);
     ajustePendiente = requestAnimationFrame(() => invoke('ajustar_alto', {alto: document.getElementById('app').offsetHeight}));
+}
+
+function cambiarPestana(nombre, recordar = true) {
+    if (!PESTANAS.includes(nombre))
+        nombre = 'general';
+    for (const boton of $('pestanas').children) {
+        const activa = boton.dataset.pestana === nombre;
+        boton.setAttribute('aria-selected', String(activa));
+        boton.tabIndex = activa ? 0 : -1;
+        $(boton.getAttribute('aria-controls')).hidden = !activa;
+    }
+    if (recordar)
+        localStorage.setItem('luse-pestana', nombre);
+    ajustarAlto();
 }
 
 let cancelarRestablecer = 0;
@@ -420,6 +449,7 @@ async function iniciar() {
     $('engranaje').onclick = () => mostrarAjustes(true);
     $('refrescar').onclick = () => refrescar(true);
     $('renovar').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
+    $('renovar-config').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
     $('avisos').onclick = () => cambiarAvisos({activo: estado.avisos.activo !== true});
     $('copiar-tema').onclick = async () => {
         await navigator.clipboard.writeText(estado.avisos.tema || '');
@@ -448,6 +478,26 @@ async function iniciar() {
         boton.onclick = () => cambiarPreferencias({circulo: boton.dataset.valor === 'circulo'});
     for (const chip of $('metricas').children)
         chip.onclick = () => cambiarPreferencias({[chip.dataset.metrica]: !metricaVisible(chip.dataset.metrica)});
+    for (const boton of $('pestanas').children)
+        boton.onclick = () => cambiarPestana(boton.dataset.pestana);
+    $('pestanas').onkeydown = e => {
+        const actual = PESTANAS.indexOf(document.activeElement.dataset.pestana);
+        let siguiente = actual;
+        if (e.key === 'ArrowRight')
+            siguiente = (actual + 1) % PESTANAS.length;
+        else if (e.key === 'ArrowLeft')
+            siguiente = (actual - 1 + PESTANAS.length) % PESTANAS.length;
+        else if (e.key === 'Home')
+            siguiente = 0;
+        else if (e.key === 'End')
+            siguiente = PESTANAS.length - 1;
+        else
+            return;
+        e.preventDefault();
+        cambiarPestana(PESTANAS[siguiente]);
+        $(`pestana-${PESTANAS[siguiente]}`).focus();
+    };
+    cambiarPestana(localStorage.getItem('luse-pestana'), false);
     $('closego').onclick = async () => {
         const activar = !estado.closeGo;
         estado.closeGo = activar;

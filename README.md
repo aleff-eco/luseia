@@ -18,7 +18,7 @@
 <p align="center">
   <img src="docs/panel.png" width="300" alt="Panel de LUSE con el uso de Claude y Codex, Close &amp; Go, Fresh Start y recursos">
   &nbsp;&nbsp;
-  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE: servicios, apariencia, recursos, Fresh Start, avisos y restablecer">
+  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE en pestañas: General, Fresh Start y Avisos">
 </p>
 
 ## Características
@@ -27,7 +27,7 @@
 - **Fresh Start**: abre tu ventana de 5 horas a la hora que elijas para que se reinicie antes.
 - **Close & Go**: cierra la tapa sin que la laptop se suspenda.
 - **Recursos**: CPU, RAM y GPU del sistema y de LUSE; cada métrica se activa o desactiva por separado.
-- **Configuración en el propio panel** con el botón de engranaje, y un botón **Restablecer** por si algo falla.
+- **Configuración en el propio panel** con el botón de engranaje, ordenada en tres pestañas (General, Fresh Start y Avisos), y un botón **Restablecer** por si algo falla.
 - **Avisos al celular** con la app gratuita [ntfy](https://ntfy.sh): Fresh Start, uso al 80/95/100 %, refresco listo y sesión vencida.
 - **Servicios a tu medida**: activa o desactiva Claude o Codex; el desactivado desaparece del panel, no se consulta y no recibe Fresh Start.
 - **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión o se venció, el panel lo indica y muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
@@ -100,7 +100,7 @@ Descarga el instalador de la [última versión](https://github.com/aleff-eco/lus
 
 La ventana de 5 horas empieza con tu primer mensaje. Si empiezas a trabajar a las 8 pero LUSE la abre a las 6, se reinicia a las 11 en vez de a las 13, y sigue encadenando ventanas (11:00, 16:00…) mientras estés dentro del horario.
 
-Configúralo con el engranaje del panel:
+Configúralo en la pestaña **Fresh Start** del engranaje:
 
 | Opción | Qué hace |
 |---|---|
@@ -136,7 +136,7 @@ Activa el interruptor en el panel (o `close-go on`) y cierra la tapa: la pantall
 LUSE puede avisarte en el celular con [ntfy](https://ntfy.sh), una app gratuita y de código abierto para Android e iOS que no pide cuenta.
 
 1. Instala ntfy en tu celular.
-2. En **Configuración › Avisos** activa **Avisos al celular** (o `ai-uso avisos on`). LUSE crea un tema privado al azar, por ejemplo `luse-4ab1dd81c43fa929208e`, y envía un aviso de prueba.
+2. En la pestaña **Avisos** de la configuración activa **Avisos al celular** (o `ai-uso avisos on`). LUSE crea un tema privado al azar, por ejemplo `luse-4ab1dd81c43fa929208e`, y envía un aviso de prueba.
 3. En la app pulsa **+**, escribe ese tema y suscríbete. Desde el panel puedes copiarlo o volver a probar.
 
 | Aviso | Cuándo llega |
@@ -223,7 +223,8 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 ## Novedades de la 1.2.0
 
 - **Avisos al celular** con ntfy: Fresh Start, umbrales de uso, refresco listo y sesión vencida.
-- Activa o desactiva Claude o Codex desde **Configuración › Servicios** o con `ai-uso servicios`.
+- Configuración ordenada en tres pestañas: General, Fresh Start y Avisos; cabe completa incluso en pantallas bajas.
+- Activa o desactiva Claude o Codex desde **Configuración › General** o con `ai-uso servicios`.
 - Fresh Start elige por defecto las cuentas con sesión iniciada: solo Claude, solo Codex o ambas.
 - Nuevo icono de Fresh Start: un reloj coronado de flamas.
 - La bandeja de Windows estrena el diseño número, que ahora es el predeterminado.

@@ -143,6 +143,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0.02em; margin-top: 4px; }
 .nota { font-size: 11.5px; color: var(--suave); max-width: 65ch; text-wrap: pretty; }
 .avisos-detalle { display: flex; flex-direction: column; gap: 10px; }
+.panel-ajustes { display: flex; flex-direction: column; gap: 14px; }
 .tema-acciones { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .tema-acciones code { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; font-size: 11.5px; }
 .tema-acciones .chip { padding-inline: 8px; }
@@ -151,9 +152,12 @@ h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0
 
 .segmentado { display: flex; padding: 2px; border-radius: 99px; background: var(--pista); }
 .segmentado button { min-width: 64px; height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; opacity: 0.7; transition: background var(--duracion) ease-out, opacity var(--duracion) ease-out; }
-.segmentado button[aria-pressed="true"] { background: var(--fondo); font-weight: 600; opacity: 1; }
+.segmentado button[aria-pressed="true"], .segmentado button[aria-selected="true"] { background: var(--fondo); font-weight: 600; opacity: 1; }
+.pestanas { width: 100%; }
+.pestanas button { flex: 1; min-width: 0; }
 
 .chips { display: flex; gap: 4px; }
+.eventos { max-width: 205px; flex-wrap: wrap; justify-content: flex-end; }
 .chip { min-width: 28px; height: 28px; padding: 0 9px; border-radius: 99px; font-size: 12px; background: var(--pista); transition: background var(--duracion) ease-out, color var(--duracion) ease-out; }
 .chip:hover { background: color-mix(in oklch, var(--pista), var(--texto) 8%); }
 .chip[aria-pressed="true"] { background: var(--acento); color: var(--sobre-acento); font-weight: 600; }

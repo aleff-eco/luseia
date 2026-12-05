@@ -23,6 +23,7 @@ PlasmoidItem {
     readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
     readonly property bool circulo: Plasmoid.configuration.circulo
+    readonly property int pestana: Plasmoid.configuration.pestana
     readonly property bool libre: Plasmoid.configuration.libre
     readonly property var metricas: [["cpu", "CPU", Plasmoid.configuration.verCpu], ["ram", "RAM", Plasmoid.configuration.verRam], ["gpu", "GPU", Plasmoid.configuration.verGpu]]
     readonly property var visibles: metricas.filter(m => m[2]).map(m => m[0])
@@ -297,7 +298,7 @@ PlasmoidItem {
         required property var opciones
         property int actual: 0
         signal elegido(int i)
-        readonly property real ancho: Kirigami.Units.gridUnit * 3.6
+        property real ancho: Kirigami.Units.gridUnit * 3.6
         implicitHeight: Kirigami.Units.gridUnit * 1.6
         implicitWidth: ancho * opciones.length + 4
         radius: height / 2
@@ -708,195 +709,130 @@ PlasmoidItem {
                 visible: root.ajustes
                 spacing: Kirigami.Units.largeSpacing
 
-                Seccion { text: root.t("Servicios", "Services") }
-                Repeater {
-                    model: Object.keys(root.cuentas)
-                    Fila {
-                        required property string modelData
-                        readonly property var c: root.cuentas[modelData] || {}
-                        fuente: root.iconos + modelData.toLowerCase() + "-symbolic.svg"
-                        titulo: modelData
-                        subtitulo: c.sesion ? root.t("Sesión iniciada", "Signed in")
-                            : c.cli ? root.t("Sin sesión", "Signed out") : root.t("No instalado", "Not installed")
-                        activo: c.activa !== false
-                        bloqueado: activo && Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length < 2
-                        onCambiado: valor => {
-                            const cambios = {}
-                            cambios[modelData] = valor
-                            root.ai("--servicios " + root.json(cambios))
-                        }
-                    }
-                }
-
-                Seccion {
-                    text: root.t("Apariencia", "Appearance")
-                    Layout.topMargin: Kirigami.Units.largeSpacing
-                }
-                RowLayout {
+                Segmentado {
+                    opciones: [root.t("General", "General"), "Fresh Start", root.t("Avisos", "Alerts")]
+                    actual: root.pestana
+                    implicitWidth: Kirigami.Units.gridUnit * 12
+                    ancho: (width - 4) / opciones.length
                     Layout.fillWidth: true
-                    PlasmaComponents.Label { text: root.t("Mostrar", "Show"); Layout.fillWidth: true }
-                    Segmentado {
-                        opciones: [root.t("Usado", "Used"), root.t("Libre", "Left")]
-                        actual: root.libre ? 1 : 0
-                        onElegido: i => Plasmoid.configuration.libre = i === 1
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    PlasmaComponents.Label { text: root.t("Panel", "Panel"); Layout.fillWidth: true }
-                    Segmentado {
-                        opciones: [root.t("Número", "Number"), root.t("Círculo", "Ring")]
-                        actual: root.circulo ? 1 : 0
-                        onElegido: i => Plasmoid.configuration.circulo = i === 1
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    PlasmaComponents.Label { text: root.t("Recursos", "Resources"); Layout.fillWidth: true }
-                    Repeater {
-                        model: root.metricas
-                        Chip {
-                            required property var modelData
-                            texto: modelData[1]
-                            elegido: modelData[2]
-                            onPulsado: Plasmoid.configuration[{ cpu: "verCpu", ram: "verRam", gpu: "verGpu" }[modelData[0]]] = !elegido
-                        }
-                    }
-                }
-
-                Seccion {
-                    text: "Fresh Start"
-                    Layout.topMargin: Kirigami.Units.largeSpacing
-                }
-                PlasmaComponents.Label {
-                    text: root.t("Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.",
-                                 "Sends a tiny message when each window opens so your quota resets sooner.")
-                    font: Kirigami.Theme.smallFont
-                    opacity: 0.7
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    PlasmaComponents.Label { text: root.t("Cuentas", "Accounts"); Layout.fillWidth: true }
-                    Repeater {
-                        model: root.renovar.disponibles || []
-                        PlasmaComponents.CheckBox {
-                            required property string modelData
-                            text: modelData
-                            checked: (root.renovar.cuentas || {})[modelData] === true
-                            onToggled: {
-                                const cuentas = Object.assign({}, root.renovar.cuentas)
-                                cuentas[modelData] = checked
-                                root.cambiarRenovar({ cuentas: cuentas })
-                            }
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    readonly property int desde: root.renovar.desde !== undefined ? root.renovar.desde : 6
-                    readonly property int hasta: root.renovar.hasta !== undefined ? root.renovar.hasta : 24
-                    PlasmaComponents.Label { text: root.t("Desde", "From"); Layout.fillWidth: true }
-                    PlasmaComponents.ComboBox {
-                        model: Array.from({ length: 24 }, (_, h) => root.hora(h))
-                        currentIndex: parent.desde
-                        onActivated: i => root.cambiarRenovar({ desde: i, hasta: Math.max(parent.hasta, i + 1) })
-                    }
-                    PlasmaComponents.Label { text: root.t("hasta", "until") }
-                    PlasmaComponents.ComboBox {
-                        readonly property var opciones: [{ texto: root.t("Todo el día", "All day"), valor: 24 }]
-                            .concat(Array.from({ length: 23 - parent.desde }, (_, i) => ({ texto: root.hora(parent.desde + i + 1), valor: parent.desde + i + 1 })))
-                        model: opciones
-                        textRole: "texto"
-                        currentIndex: parent.hasta >= 24 ? 0 : parent.hasta - parent.desde
-                        onActivated: i => root.cambiarRenovar({ hasta: opciones[i].valor })
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    PlasmaComponents.Label { text: root.t("Días", "Days"); Layout.fillWidth: true }
-                    Repeater {
-                        model: root.es ? ["L", "M", "X", "J", "V", "S", "D"] : ["M", "T", "W", "T", "F", "S", "S"]
-                        Chip {
-                            required property int index
-                            required property string modelData
-                            texto: modelData
-                            elegido: (root.renovar.dias || []).indexOf(index) >= 0
-                            onPulsado: {
-                                const dias = (root.renovar.dias || []).filter(d => d !== index)
-                                if (!elegido) dias.push(index)
-                                root.cambiarRenovar({ dias: dias.sort() })
-                            }
-                        }
-                    }
-                }
-                PlasmaComponents.Label {
-                    visible: (root.renovar.vista || []).length > 0
-                    text: root.t("Ventanas: ", "Windows: ") + (root.renovar.vista || []).map(v => root.horaDe(v[0]) + "–" + root.horaDe(v[1])).join(" · ")
-                    font.pointSize: Kirigami.Theme.smallFont.pointSize
-                    font.features: ({ "tnum": 1 })
-                    opacity: 0.7
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-                PlasmaComponents.Label {
-                    readonly property var e: (root.renovar.historial || []).slice(-1)[0]
-                    visible: !!e
-                    textFormat: Text.PlainText
-                    text: !e ? "" : (e.ok ? "✓ " : "✗ ") + e.cuenta + " · " + root.cuando(e.ts)
-                        + (e.ok && e.tokens ? " · " + e.tokens + " tokens" : "") + (!e.ok && e.error ? " · " + e.error : "")
-                    font: Kirigami.Theme.smallFont
-                    opacity: 0.7
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
-
-                Seccion {
-                    text: root.t("Avisos", "Alerts")
-                    Layout.topMargin: Kirigami.Units.largeSpacing
-                }
-                Fila {
-                    fuente: "notifications-symbolic"
-                    titulo: root.t("Avisos al celular", "Phone alerts")
-                    subtitulo: root.t("Con la app gratuita ntfy", "With the free ntfy app")
-                    activo: root.avisos.activo === true
-                    onCambiado: valor => root.cambiarAvisos({ activo: valor })
+                    onElegido: i => Plasmoid.configuration.pestana = i
                 }
                 ColumnLayout {
-                    visible: root.avisos.activo === true && !!root.avisos.tema
+                    visible: root.pestana === 0
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
-                    RowLayout {
-                        Layout.fillWidth: true
-                        PlasmaComponents.Label { text: root.t("Tema", "Topic") }
-                        TextEdit {
-                            id: tema
-                            text: root.avisos.tema || ""
-                            readOnly: true
-                            selectByMouse: true
-                            color: root.texto
-                            font.family: "monospace"
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            horizontalAlignment: Text.AlignRight
-                            Layout.fillWidth: true
-                        }
-                        PlasmaComponents.ToolButton {
-                            id: copiarTema
-                            icon.name: "edit-copy-symbolic"
-                            display: PlasmaComponents.AbstractButton.IconOnly
-                            text: root.t("Copiar", "Copy")
-                            onClicked: { tema.selectAll(); tema.copy(); tema.deselect(); root.prueba = root.t("Copiado", "Copied"); limpiarPrueba.restart() }
-                            PlasmaComponents.ToolTip { text: copiarTema.text }
-                        }
-                        PlasmaComponents.Button {
-                            text: root.t("Probar", "Test")
-                            onClicked: root.ai("--avisos-probar")
+                    spacing: Kirigami.Units.largeSpacing
+                    Seccion { text: root.t("Servicios", "Services") }
+                    Repeater {
+                        model: Object.keys(root.cuentas)
+                        Fila {
+                            required property string modelData
+                            readonly property var c: root.cuentas[modelData] || {}
+                            fuente: root.iconos + modelData.toLowerCase() + "-symbolic.svg"
+                            titulo: modelData
+                            subtitulo: c.sesion ? root.t("Sesión iniciada", "Signed in")
+                                : c.cli ? root.t("Sin sesión", "Signed out") : root.t("No instalado", "Not installed")
+                            activo: c.activa !== false
+                            bloqueado: activo && Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length < 2
+                            onCambiado: valor => {
+                                const cambios = {}
+                                cambios[modelData] = valor
+                                root.ai("--servicios " + root.json(cambios))
+                            }
                         }
                     }
+
+                    Seccion {
+                        text: root.t("Apariencia", "Appearance")
+                        Layout.topMargin: Kirigami.Units.largeSpacing
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Mostrar", "Show"); Layout.fillWidth: true }
+                        Segmentado {
+                            opciones: [root.t("Usado", "Used"), root.t("Libre", "Left")]
+                            actual: root.libre ? 1 : 0
+                            onElegido: i => Plasmoid.configuration.libre = i === 1
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Panel", "Panel"); Layout.fillWidth: true }
+                        Segmentado {
+                            opciones: [root.t("Número", "Number"), root.t("Círculo", "Ring")]
+                            actual: root.circulo ? 1 : 0
+                            onElegido: i => Plasmoid.configuration.circulo = i === 1
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Recursos", "Resources"); Layout.fillWidth: true }
+                        Repeater {
+                            model: root.metricas
+                            Chip {
+                                required property var modelData
+                                texto: modelData[1]
+                                elegido: modelData[2]
+                                onPulsado: Plasmoid.configuration[{ cpu: "verCpu", ram: "verRam", gpu: "verGpu" }[modelData[0]]] = !elegido
+                            }
+                        }
+                    }
+
+                    Seccion {
+                        text: root.t("Restablecer", "Reset")
+                        Layout.topMargin: Kirigami.Units.largeSpacing
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.largeSpacing
+                        PlasmaComponents.Label {
+                            text: restablecer.confirmar
+                                ? root.t("Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.",
+                                         "Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.")
+                                : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.7
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+                        PlasmaComponents.Button {
+                            id: restablecer
+                            property bool confirmar: false
+                            text: confirmar ? root.t("Confirmar", "Confirm") : root.t("Restablecer", "Reset")
+                            icon.name: confirmar ? "dialog-warning-symbolic" : "edit-reset-symbolic"
+                            onClicked: {
+                                if (confirmar) {
+                                    confirmar = false
+                                    root.restablecer()
+                                } else {
+                                    confirmar = true
+                                    cancelarRestablecer.restart()
+                                }
+                            }
+                            Timer {
+                                id: cancelarRestablecer
+                                interval: 5000
+                                onTriggered: restablecer.confirmar = false
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    visible: root.pestana === 1
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing
+                    Fila {
+                        fuente: root.iconos + "freshstart-symbolic.svg"
+                        titulo: "Fresh Start"
+                        subtitulo: !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
+                            : root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo)
+                            : root.t("Sin inicios pendientes", "Nothing scheduled")
+                        activo: root.renovar.activo === true
+                        onCambiado: valor => root.cambiarRenovar({ activo: valor })
+                    }
                     PlasmaComponents.Label {
-                        text: root.prueba || root.t("Instala ntfy en tu celular y suscríbete a este tema.", "Install ntfy on your phone and subscribe to this topic.")
+                        text: root.t("Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.",
+                                     "Sends a tiny message when each window opens so your quota resets sooner.")
                         font: Kirigami.Theme.smallFont
                         opacity: 0.7
                         wrapMode: Text.WordWrap
@@ -904,58 +840,165 @@ PlasmoidItem {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        PlasmaComponents.Label { text: root.t("Avisar al", "Alert at"); Layout.fillWidth: true }
+                        PlasmaComponents.Label { text: root.t("Cuentas", "Accounts"); Layout.fillWidth: true }
                         Repeater {
-                            model: [75, 80, 90, 95, 100]
-                            Chip {
-                                required property int modelData
-                                texto: modelData
-                                elegido: (root.avisos.umbrales || []).indexOf(modelData) >= 0
-                                onPulsado: {
-                                    const umbrales = (root.avisos.umbrales || []).filter(u => u !== modelData)
-                                    if (!elegido) umbrales.push(modelData)
-                                    root.cambiarAvisos({ umbrales: umbrales.sort((a, b) => a - b) })
+                            model: root.renovar.disponibles || []
+                            PlasmaComponents.CheckBox {
+                                required property string modelData
+                                text: modelData
+                                checked: (root.renovar.cuentas || {})[modelData] === true
+                                onToggled: {
+                                    const cuentas = Object.assign({}, root.renovar.cuentas)
+                                    cuentas[modelData] = checked
+                                    root.cambiarRenovar({ cuentas: cuentas })
                                 }
                             }
                         }
                     }
-                }
-
-                Seccion {
-                    text: root.t("Restablecer", "Reset")
-                    Layout.topMargin: Kirigami.Units.largeSpacing
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Kirigami.Units.largeSpacing
+                    RowLayout {
+                        Layout.fillWidth: true
+                        readonly property int desde: root.renovar.desde !== undefined ? root.renovar.desde : 6
+                        readonly property int hasta: root.renovar.hasta !== undefined ? root.renovar.hasta : 24
+                        PlasmaComponents.Label { text: root.t("Desde", "From"); Layout.fillWidth: true }
+                        PlasmaComponents.ComboBox {
+                            model: Array.from({ length: 24 }, (_, h) => root.hora(h))
+                            currentIndex: parent.desde
+                            onActivated: i => root.cambiarRenovar({ desde: i, hasta: Math.max(parent.hasta, i + 1) })
+                        }
+                        PlasmaComponents.Label { text: root.t("hasta", "until") }
+                        PlasmaComponents.ComboBox {
+                            readonly property var opciones: [{ texto: root.t("Todo el día", "All day"), valor: 24 }]
+                                .concat(Array.from({ length: 23 - parent.desde }, (_, i) => ({ texto: root.hora(parent.desde + i + 1), valor: parent.desde + i + 1 })))
+                            model: opciones
+                            textRole: "texto"
+                            currentIndex: parent.hasta >= 24 ? 0 : parent.hasta - parent.desde
+                            onActivated: i => root.cambiarRenovar({ hasta: opciones[i].valor })
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Días", "Days"); Layout.fillWidth: true }
+                        Repeater {
+                            model: root.es ? ["L", "M", "X", "J", "V", "S", "D"] : ["M", "T", "W", "T", "F", "S", "S"]
+                            Chip {
+                                required property int index
+                                required property string modelData
+                                texto: modelData
+                                elegido: (root.renovar.dias || []).indexOf(index) >= 0
+                                onPulsado: {
+                                    const dias = (root.renovar.dias || []).filter(d => d !== index)
+                                    if (!elegido) dias.push(index)
+                                    root.cambiarRenovar({ dias: dias.sort() })
+                                }
+                            }
+                        }
+                    }
                     PlasmaComponents.Label {
-                        text: restablecer.confirmar
-                            ? root.t("Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.",
-                                     "Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.")
-                            : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
-                        font: Kirigami.Theme.smallFont
+                        visible: (root.renovar.vista || []).length > 0
+                        text: root.t("Ventanas: ", "Windows: ") + (root.renovar.vista || []).map(v => root.horaDe(v[0]) + "–" + root.horaDe(v[1])).join(" · ")
+                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                        font.features: ({ "tnum": 1 })
                         opacity: 0.7
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-                    PlasmaComponents.Button {
-                        id: restablecer
-                        property bool confirmar: false
-                        text: confirmar ? root.t("Confirmar", "Confirm") : root.t("Restablecer", "Reset")
-                        icon.name: confirmar ? "dialog-warning-symbolic" : "edit-reset-symbolic"
-                        onClicked: {
-                            if (confirmar) {
-                                confirmar = false
-                                root.restablecer()
-                            } else {
-                                confirmar = true
-                                cancelarRestablecer.restart()
+                    PlasmaComponents.Label {
+                        readonly property var e: (root.renovar.historial || []).slice(-1)[0]
+                        visible: !!e
+                        textFormat: Text.PlainText
+                        text: !e ? "" : (e.ok ? "✓ " : "✗ ") + e.cuenta + " · " + root.cuando(e.ts)
+                            + (e.ok && e.tokens ? " · " + e.tokens + " tokens" : "") + (!e.ok && e.error ? " · " + e.error : "")
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.7
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+                ColumnLayout {
+                    visible: root.pestana === 2
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing
+                    Fila {
+                        fuente: "notifications-symbolic"
+                        titulo: root.t("Avisos al celular", "Phone alerts")
+                        subtitulo: root.t("Con la app gratuita ntfy", "With the free ntfy app")
+                        activo: root.avisos.activo === true
+                        onCambiado: valor => root.cambiarAvisos({ activo: valor })
+                    }
+                    ColumnLayout {
+                        visible: root.avisos.activo === true && !!root.avisos.tema
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PlasmaComponents.Label { text: root.t("Tema", "Topic") }
+                            TextEdit {
+                                id: tema
+                                text: root.avisos.tema || ""
+                                readOnly: true
+                                selectByMouse: true
+                                color: root.texto
+                                font.family: "monospace"
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                horizontalAlignment: Text.AlignRight
+                                Layout.fillWidth: true
+                            }
+                            PlasmaComponents.ToolButton {
+                                id: copiarTema
+                                icon.name: "edit-copy-symbolic"
+                                display: PlasmaComponents.AbstractButton.IconOnly
+                                text: root.t("Copiar", "Copy")
+                                onClicked: { tema.selectAll(); tema.copy(); tema.deselect(); root.prueba = root.t("Copiado", "Copied"); limpiarPrueba.restart() }
+                                PlasmaComponents.ToolTip { text: copiarTema.text }
+                            }
+                            PlasmaComponents.Button {
+                                text: root.t("Probar", "Test")
+                                onClicked: root.ai("--avisos-probar")
                             }
                         }
-                        Timer {
-                            id: cancelarRestablecer
-                            interval: 5000
-                            onTriggered: restablecer.confirmar = false
+                        PlasmaComponents.Label {
+                            text: root.prueba || root.t("Instala ntfy en tu celular y suscríbete a este tema.", "Install ntfy on your phone and subscribe to this topic.")
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.7
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PlasmaComponents.Label { text: root.t("Avisar al", "Alert at"); Layout.fillWidth: true }
+                            Repeater {
+                                model: [75, 80, 90, 95, 100]
+                                Chip {
+                                    required property int modelData
+                                    texto: modelData
+                                    elegido: (root.avisos.umbrales || []).indexOf(modelData) >= 0
+                                    onPulsado: {
+                                        const umbrales = (root.avisos.umbrales || []).filter(u => u !== modelData)
+                                        if (!elegido) umbrales.push(modelData)
+                                        root.cambiarAvisos({ umbrales: umbrales.sort((a, b) => a - b) })
+                                    }
+                                }
+                            }
+                        }
+                        PlasmaComponents.Label { text: root.t("Avisar de", "Alert me about") }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+                            Repeater {
+                                model: [["estado", root.t("Cambios", "Changes")], ["fresh", root.t("Inicios", "Starts")],
+                                        ["fallo", root.t("Fallos", "Failures")], ["uso", root.t("Uso", "Usage")],
+                                        ["listo", root.t("Listo", "Ready")], ["sesion", root.t("Sesión", "Session")]]
+                                Chip {
+                                    required property var modelData
+                                    texto: modelData[1]
+                                    elegido: (root.avisos.eventos || {})[modelData[0]] !== false
+                                    onPulsado: {
+                                        const eventos = {}
+                                        eventos[modelData[0]] = !elegido
+                                        root.cambiarAvisos({ eventos: Object.assign({}, root.avisos.eventos, eventos) })
+                                    }
+                                }
+                            }
                         }
                     }
                 }

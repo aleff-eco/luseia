@@ -20,6 +20,7 @@ const STALE_OPACITY = 128;
 const BAR_DURATION = 200;
 const TONE_CLASSES = ['ai-uso-accent', 'ai-uso-warning', 'ai-uso-critical'];
 const UMBRALES = [75, 80, 90, 95, 100];
+const EVENTOS = ['estado', 'fresh', 'fallo', 'uso', 'listo', 'sesion'];
 const icono = name => new Gio.FileIcon({
     file: Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_data_dir(), 'ai-uso', 'iconos', `${name}.svg`])),
 });
@@ -67,6 +68,9 @@ const TEXTOS = {
         noEnviado: 'No se pudo enviar',
         avisosAyuda: 'Instala ntfy en tu celular y suscríbete a este tema.',
         avisarAl: 'Avisar al',
+        avisarDe: 'Avisar de',
+        general: 'General',
+        eventos: {estado: 'Cambios', fresh: 'Inicios', fallo: 'Fallos', uso: 'Uso', listo: 'Listo', sesion: 'Sesión'},
         sesionIniciada: 'Sesión iniciada',
         mostrar: 'Mostrar',
         panel: 'Panel',
@@ -142,6 +146,9 @@ const TEXTOS = {
         noEnviado: 'Could not send',
         avisosAyuda: 'Install ntfy on your phone and subscribe to this topic.',
         avisarAl: 'Alert at',
+        avisarDe: 'Alert me about',
+        general: 'General',
+        eventos: {estado: 'Changes', fresh: 'Starts', fallo: 'Failures', uso: 'Usage', listo: 'Ready', sesion: 'Session'},
         sesionIniciada: 'Signed in',
         mostrar: 'Show',
         panel: 'Panel',
@@ -303,6 +310,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._loginTimeoutId = 0;
         this._cuentas = {};
         this._avisos = {};
+        this._tab = 0;
         this._sampleTimeoutId = 0;
         this._extraProcesses = new Set();
         this._renovar = {};
@@ -406,6 +414,8 @@ class UsageIndicator extends PanelMenu.Button {
                 const data = JSON.parse(new TextDecoder().decode(contents));
                 this._showFree = data.libre === true;
                 this._circleLayout = data.circulo === true;
+                this._tab = Number.isInteger(data.pestana) ? data.pestana : 0;
+                this._syncSegments();
                 for (const metric of Object.keys(this._metrics))
                     this._metrics[metric] = data[metric] !== false;
                 this._syncResources();
@@ -429,6 +439,7 @@ class UsageIndicator extends PanelMenu.Button {
             const contents = `${JSON.stringify({
                 libre: this._showFree,
                 circulo: this._circleLayout,
+                pestana: this._tab,
                 ...this._metrics,
             }, null, 2)}\n`;
             this._configFile.replace_contents_bytes_async(
@@ -933,45 +944,54 @@ class UsageIndicator extends PanelMenu.Button {
     _createSettings() {
         const item = this._createStaticItem('ai-uso-settings-item');
         const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-settings'});
+        this._pages = [0, 1, 2].map(() => new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-tab-page'}));
+        const [general, fresh, alerts] = this._pages;
+        let destino = general;
+        this._tabSegment = this._createSegmented([T.general, T.autoInicio, T.avisos], index => this._showTab(index), true);
+        box.add_child(this._tabSegment.actor);
+        for (const page of this._pages)
+            box.add_child(page);
         const section = text => {
             const label = new St.Label({text, style_class: 'ai-uso-section'});
             label.opacity = 153;
-            box.add_child(label);
+            destino.add_child(label);
         };
         const row = (text, ...children) => {
             const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
             line.add_child(new St.Label({text, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
             for (const child of children)
                 line.add_child(child);
-            box.add_child(line);
+            destino.add_child(line);
             return line;
         };
-
-        section(T.servicios);
-        this._serviceSwitches = {};
-        for (const name of Object.keys(this._services)) {
-            const toggle = new PopupMenu.Switch(true);
+        const switchRow = (title, onClick) => {
+            const toggle = new PopupMenu.Switch(false);
             toggle.reactive = false;
             const button = new St.Button({
                 can_focus: true,
                 reactive: true,
-                accessible_name: name,
+                accessible_name: title,
                 y_align: Clutter.ActorAlign.CENTER,
                 style_class: 'ai-uso-switch-button',
                 child: toggle,
             });
-            this._connect(button, 'clicked', () => this._toggleServicio(name));
+            this._connect(button, 'clicked', onClick);
             const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
             const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-            identity.add_child(new St.Label({text: name}));
+            identity.add_child(new St.Label({text: title}));
             const status = new St.Label({style_class: 'ai-uso-note'});
             status.opacity = 178;
             identity.add_child(status);
             line.add_child(identity);
             line.add_child(button);
-            box.add_child(line);
-            this._serviceSwitches[name] = {toggle, button, status};
-        }
+            destino.add_child(line);
+            return {toggle, button, status};
+        };
+
+        section(T.servicios);
+        this._serviceSwitches = {};
+        for (const name of Object.keys(this._services))
+            this._serviceSwitches[name] = switchRow(name, () => this._toggleServicio(name));
 
         section(T.apariencia);
         this._usageSegment = this._createSegmented([T.usadoTitulo, T.libreTitulo], index => {
@@ -1002,11 +1022,12 @@ class UsageIndicator extends PanelMenu.Button {
         }
         row(T.recursos, metrics);
 
-        section(T.autoInicio);
+        destino = fresh;
+        this._renovarTab = switchRow(T.autoInicio, () => this._cambiarRenovar({activo: this._renovar.activo !== true}));
         const explanation = new St.Label({text: T.autoInicioExplicacion, x_expand: true, style_class: 'ai-uso-note'});
         explanation.clutter_text.line_wrap = true;
         explanation.opacity = 178;
-        box.add_child(explanation);
+        destino.add_child(explanation);
 
         this._accountChips = {};
         const accounts = new St.BoxLayout({style_class: 'ai-uso-chips'});
@@ -1056,30 +1077,13 @@ class UsageIndicator extends PanelMenu.Button {
         this._historyLabel = new St.Label({x_expand: true, style_class: 'ai-uso-note'});
         this._historyLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._historyLabel.opacity = 178;
-        box.add_child(this._previewLabel);
-        box.add_child(this._historyLabel);
+        destino.add_child(this._previewLabel);
+        destino.add_child(this._historyLabel);
 
-        section(T.avisos);
-        this._avisosSwitch = new PopupMenu.Switch(false);
-        this._avisosSwitch.reactive = false;
-        const avisosButton = new St.Button({
-            can_focus: true,
-            reactive: true,
-            accessible_name: T.avisosTitulo,
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-switch-button',
-            child: this._avisosSwitch,
-        });
-        this._connect(avisosButton, 'clicked', () => this._cambiarAvisos({activo: this._avisos.activo !== true}));
-        const avisos = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
-        const avisosTexto = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-        avisosTexto.add_child(new St.Label({text: T.avisosTitulo}));
-        const avisosResumen = new St.Label({text: T.avisosResumen, style_class: 'ai-uso-note'});
-        avisosResumen.opacity = 178;
-        avisosTexto.add_child(avisosResumen);
-        avisos.add_child(avisosTexto);
-        avisos.add_child(avisosButton);
-        box.add_child(avisos);
+        destino = alerts;
+        const avisos = switchRow(T.avisosTitulo, () => this._cambiarAvisos({activo: this._avisos.activo !== true}));
+        avisos.status.text = T.avisosResumen;
+        this._avisosSwitch = avisos.toggle;
 
         this._avisosBox = new St.BoxLayout({vertical: true, x_expand: true});
         this._temaLabel = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-data ai-uso-tema'});
@@ -1117,8 +1121,27 @@ class UsageIndicator extends PanelMenu.Button {
         umbralFila.add_child(new St.Label({text: T.avisarAl, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         umbralFila.add_child(umbrales);
         this._avisosBox.add_child(umbralFila);
-        box.add_child(this._avisosBox);
+        this._eventChips = {};
+        const eventos = new St.BoxLayout({vertical: true, style_class: 'ai-uso-chips'});
+        for (const grupo of [EVENTOS.slice(0, 3), EVENTOS.slice(3)]) {
+            const fila = new St.BoxLayout({style_class: 'ai-uso-chips', x_align: Clutter.ActorAlign.END});
+            for (const evento of grupo) {
+                const chip = this._createChip(T.eventos[evento], () => this._cambiarAvisos({
+                    eventos: {...this._avisos.eventos, [evento]: this._avisos.eventos?.[evento] === false},
+                }));
+                chip.add_style_class_name('ai-uso-chip-wide');
+                this._eventChips[evento] = chip;
+                fila.add_child(chip);
+            }
+            eventos.add_child(fila);
+        }
+        const eventoFila = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        eventoFila.add_child(new St.Label({text: T.avisarDe, x_expand: true, y_align: Clutter.ActorAlign.START}));
+        eventoFila.add_child(eventos);
+        this._avisosBox.add_child(eventoFila);
+        destino.add_child(this._avisosBox);
 
+        destino = general;
         section(T.restablecer);
         const reset = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
         this._resetHelp = new St.Label({text: T.restablecerAyuda, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-note'});
@@ -1134,7 +1157,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._connect(this._resetButton, 'clicked', () => this._pressReset());
         reset.add_child(this._resetHelp);
         reset.add_child(this._resetButton);
-        box.add_child(reset);
+        destino.add_child(reset);
         item.add_child(box);
     }
 
@@ -1245,12 +1268,13 @@ class UsageIndicator extends PanelMenu.Button {
         const renovar = this._renovar;
         const activo = renovar.activo === true;
         this._renovarSwitch.state = activo;
+        this._renovarTab.toggle.state = activo;
+        this._renovarTab.status.text = this._renovarSubtitle.text = !activo ? T.autoInicioResumen
+            : renovar.proximo ? T.proximo(formatWhen(renovar.proximo)) : T.sinPendientes;
         this._renovarButton.accessible_name = activo ? T.desactivarAutoInicio : T.activarAutoInicio;
         this._renovarIcon.remove_style_class_name('ai-uso-accent');
         if (activo)
             this._renovarIcon.add_style_class_name('ai-uso-accent');
-        this._renovarSubtitle.text = !activo ? T.autoInicioResumen
-            : renovar.proximo ? T.proximo(formatWhen(renovar.proximo)) : T.sinPendientes;
 
         const disponibles = renovar.disponibles ?? [];
         for (const [name, chip] of Object.entries(this._accountChips)) {
@@ -1340,6 +1364,8 @@ class UsageIndicator extends PanelMenu.Button {
         this._temaLabel.text = this._avisos.tema ?? '';
         for (const [umbral, chip] of Object.entries(this._umbralChips))
             this._setChip(chip, (this._avisos.umbrales ?? []).includes(Number(umbral)));
+        for (const [evento, chip] of Object.entries(this._eventChips))
+            this._setChip(chip, this._avisos.eventos?.[evento] !== false);
     }
 
     _cambiarAvisos(cambios) {
@@ -1496,13 +1522,14 @@ class UsageIndicator extends PanelMenu.Button {
         }
     }
 
-    _createSegmented(labels, callback) {
+    _createSegmented(labels, callback, expand = false) {
         const actor = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
             style_class: 'ai-uso-segmented',
+            x_expand: expand,
         });
         const background = new St.DrawingArea({x_expand: true, y_expand: true});
-        const buttons = new St.BoxLayout({style_class: 'ai-uso-segmented-buttons'});
+        const buttons = new St.BoxLayout({style_class: 'ai-uso-segmented-buttons', x_expand: expand});
         const segment = {actor, buttons: []};
         this._connect(background, 'repaint', area => this._drawTrack(area));
         for (const [index, label] of labels.entries()) {
@@ -1510,6 +1537,7 @@ class UsageIndicator extends PanelMenu.Button {
                 label,
                 can_focus: true,
                 reactive: true,
+                x_expand: expand,
                 style_class: 'ai-uso-segment-button',
             });
             this._connect(button, 'clicked', () => callback(index));
@@ -1536,6 +1564,17 @@ class UsageIndicator extends PanelMenu.Button {
     _syncSegments() {
         this._setSegment(this._usageSegment, this._showFree ? 1 : 0);
         this._setSegment(this._layoutSegment, this._circleLayout ? 1 : 0);
+        this._setSegment(this._tabSegment, this._tab);
+        for (const [index, page] of this._pages.entries())
+            page.visible = index === this._tab;
+    }
+
+    _showTab(index) {
+        this._tab = index;
+        this._savePreferences();
+        this._syncSegments();
+        if (index === 1)
+            this._syncRenovar();
     }
 
     _setSegment(segment, active) {
