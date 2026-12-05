@@ -5,7 +5,7 @@ const es = (navigator.language || '').startsWith('es');
 const TEXTOS = es ? {
     cabecera: 'LUSE', configuracion: 'Configuración', sesion: 'Sesión', semana: 'Semana',
     restablecer: 'Restablecer', confirmar: 'Confirmar', restablecerAyuda: 'Si algo deja de funcionar, vuelve a empezar desde cero.',
-    restablecerAviso: 'Se apagan Close & Go y el auto-inicio, se borra la caché y todo vuelve a los valores de fábrica.',
+    restablecerAviso: 'Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.',
     ahora: 'Ahora', hace: m => `Hace ${m} min`, sinConexion: 'Sin conexión', sinDatos: 'Sin datos',
     resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
@@ -13,14 +13,14 @@ const TEXTOS = es ? {
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
-    restablecerAviso: 'Close & Go and auto-start turn off, the cache is cleared and everything returns to defaults.',
+    restablecerAviso: 'Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.',
     ahora: 'Now', hace: m => `${m} min ago`, sinConexion: 'Offline', sinDatos: 'No data',
     resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
 };
 const ETIQUETAS_EN = {
-    closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Auto-start', sistema: 'System',
+    closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
     apariencia: 'Appearance', mostrar: 'Show', recursos: 'Resources', usado: 'Used', libre: 'Left', inicioWindows: 'Start with Windows',
     explicacion: 'Sends a tiny message when each window opens so your quota resets sooner.', cuentas: 'Accounts',
     desde: 'From', hasta: 'Until', dias: 'Days', despertar: 'Wake the computer',

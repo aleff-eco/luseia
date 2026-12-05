@@ -415,8 +415,8 @@ def auto_inicio(args):
             elegidas = {c.strip().capitalize() for c in valor("--cuentas").split(",")}
             cambios["cuentas"] = {n: n in elegidas for n in CLI}
     except (ValueError, IndexError):
-        print("Uso: ai-uso auto-inicio [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
-              "[--cuentas claude,codex]" if es else "Usage: ai-uso auto-inicio [on|off] [--desde 6] "
+        print("Uso: ai-uso fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
+              "[--cuentas claude,codex]" if es else "Usage: ai-uso fresh-start [on|off] [--desde 6] "
               "[--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]", file=sys.stderr)
         return 2
     e = renovar_config(json.dumps(cambios)) if cambios else renovar_estado()
@@ -428,7 +428,7 @@ def auto_inicio(args):
         e = renovar_estado()
     hasta = ("todo el día" if es else "all day") if e["hasta"] >= 24 else f"{e['hasta']:02d}:00"
     lineas = [
-        f"Auto-inicio: {('activo' if es else 'on') if e['activo'] else ('inactivo' if es else 'off')}"
+        f"Fresh Start: {('activo' if es else 'on') if e['activo'] else ('inactivo' if es else 'off')}"
         + (f" ({'systemd' if con_systemd() else ('proceso de usuario' if es else 'user process')})" if e["activo"] else ""),
         f"{'Cuentas' if es else 'Accounts'}: {', '.join(n for n, v in e['cuentas'].items() if v) or '–'}",
         f"{'Horario' if es else 'Schedule'}: {e['desde']:02d}:00 – {hasta} · {' '.join(DIAS[d] for d in e['dias']) or '–'}",
@@ -491,7 +491,7 @@ def armar(proximo):
     cuando = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(max(proximo, time.time() + 5)))
     try:
         subprocess.run(["systemd-run", "--user", "-q", f"--unit={nombre}", f"--on-calendar={cuando}",
-                        "--timer-property=AccuracySec=1s", "--description=LUSE auto-inicio",
+                        "--timer-property=AccuracySec=1s", "--description=LUSE Fresh Start",
                         os.path.abspath(sys.argv[0]), "--renovar"], capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -500,8 +500,8 @@ def armar(proximo):
 def unidades():
     yo = os.path.abspath(sys.argv[0])
     return {
-        "luse-renovar.service": f"[Unit]\nDescription=LUSE auto-inicio\n\n[Service]\nType=oneshot\nExecStart={yo} --renovar\n",
-        "luse-renovar.timer": "[Unit]\nDescription=LUSE auto-inicio (respaldo)\n\n[Timer]\nOnStartupSec=1min\n"
+        "luse-renovar.service": f"[Unit]\nDescription=LUSE Fresh Start\n\n[Service]\nType=oneshot\nExecStart={yo} --renovar\n",
+        "luse-renovar.timer": "[Unit]\nDescription=LUSE Fresh Start (respaldo)\n\n[Timer]\nOnStartupSec=1min\n"
                                 "OnCalendar=hourly\nAccuracySec=1min\n\n[Install]\nWantedBy=timers.target\n",
     }
 
@@ -518,7 +518,7 @@ def activar(activo):
             return
         os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
         with open(AUTOSTART, "w") as f:
-            f.write(f'[Desktop Entry]\nType=Application\nName=LUSE auto-inicio\nExec="{os.path.abspath(sys.argv[0])}" '
+            f.write(f'[Desktop Entry]\nType=Application\nName=LUSE Fresh Start\nExec="{os.path.abspath(sys.argv[0])}" '
                     "--renovar-demonio\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n")
         subprocess.Popen([os.path.abspath(sys.argv[0]), "--renovar-demonio"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -675,7 +675,7 @@ def main():
 def ejecutar():
     if "--statusline" in sys.argv:
         return statusline()
-    if len(sys.argv) > 1 and sys.argv[1] in ("auto-inicio", "autoinicio"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("fresh-start", "auto-inicio", "autoinicio"):
         sys.exit(auto_inicio(sys.argv[2:]))
     if "--renovar-demonio" in sys.argv:
         return demonio()
@@ -731,7 +731,7 @@ def uso():
         print("\n".join(lineas))
         e = renovar_estado()
         if e["activo"]:
-            print("Auto-inicio: " + (f"{'próximo' if IDIOMA.startswith('es') else 'next'} {cuando(e['proximo'])}"
+            print("Fresh Start: " + (f"{'próximo' if IDIOMA.startswith('es') else 'next'} {cuando(e['proximo'])}"
                                      if e.get("proximo") else "–"))
 
 

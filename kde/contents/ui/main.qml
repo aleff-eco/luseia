@@ -586,7 +586,7 @@ PlasmoidItem {
                     }
                     Fila {
                         fuente: "chronometer"
-                        titulo: root.t("Auto-inicio", "Auto-start")
+                        titulo: "Fresh Start"
                         subtitulo: !root.renovar.activo ? root.t("Arranca tu cuota antes de trabajar", "Start your quota before work")
                             : root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo)
                             : root.t("Sin inicios pendientes", "Nothing scheduled")
@@ -689,7 +689,7 @@ PlasmoidItem {
                 }
 
                 Seccion {
-                    text: root.t("Auto-inicio", "Auto-start")
+                    text: "Fresh Start"
                     Layout.topMargin: Kirigami.Units.largeSpacing
                 }
                 PlasmaComponents.Label {
@@ -803,8 +803,8 @@ PlasmoidItem {
                     spacing: Kirigami.Units.largeSpacing
                     PlasmaComponents.Label {
                         text: restablecer.confirmar
-                            ? root.t("Se apagan Close & Go y el auto-inicio, se borra la caché y todo vuelve a los valores de fábrica.",
-                                     "Close & Go and auto-start turn off, the cache is cleared and everything returns to defaults.")
+                            ? root.t("Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.",
+                                     "Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.")
                             : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
                         font: Kirigami.Theme.smallFont
                         opacity: 0.7
