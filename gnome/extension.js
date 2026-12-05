@@ -26,6 +26,7 @@ const TEXTOS = {
         haceMinutos: minutes => `Hace ${minutes} min`,
         sinConexion: 'Sin conexión',
         sinDatos: 'Sin datos',
+        sesionVencida: 'Sesión vencida',
         sesion: 'Sesión',
         semana: 'Semana',
         usado: 'usado',
@@ -87,6 +88,7 @@ const TEXTOS = {
         haceMinutos: minutes => `${minutes} min ago`,
         sinConexion: 'Offline',
         sinDatos: 'No data',
+        sesionVencida: 'Session expired',
         sesion: 'Session',
         semana: 'Week',
         usado: 'used',
@@ -164,6 +166,11 @@ function displayValue(value, showFree) {
         return null;
     const bounded = Math.max(0, Math.min(100, value));
     return showFree ? 100 - bounded : bounded;
+}
+
+function sessionExpired(usage) {
+    return (usage.codigo === 401 || usage.codigo === 403) &&
+        !(usage.actualizado > (usage.fallo ?? 0));
 }
 
 function formatAge(updated, stale, now) {
@@ -597,6 +604,15 @@ class UsageIndicator extends PanelMenu.Button {
         const status = new St.Label({text: T.sinDatos, style_class: 'ai-uso-status'});
         status.opacity = 178;
         identity.add_child(status);
+        const login = new St.Button({
+            label: T.iniciarSesionBoton,
+            can_focus: true,
+            reactive: true,
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-chip ai-uso-chip-wide',
+        });
+        this._connect(login, 'clicked', () => this._login(name));
         const percent = new St.Label({
             text: '–',
             y_align: Clutter.ActorAlign.CENTER,
@@ -604,6 +620,7 @@ class UsageIndicator extends PanelMenu.Button {
         });
         top.add_child(indicator);
         top.add_child(identity);
+        top.add_child(login);
         top.add_child(percent);
         content.add_child(top);
 
@@ -622,6 +639,7 @@ class UsageIndicator extends PanelMenu.Button {
             ring: circle.ring,
             ringState: circle.ringState,
             status,
+            login,
             percent,
             limits,
         };
@@ -1584,7 +1602,9 @@ class UsageIndicator extends PanelMenu.Button {
         menu.ringState.value = session;
         this._setTone(menu.ring, usage.sesion);
         menu.ring.queue_repaint();
-        menu.status.text = formatAge(usage.actualizado, usage.viejo, now);
+        const expired = sessionExpired(usage);
+        menu.status.text = expired ? T.sesionVencida : formatAge(usage.actualizado, usage.viejo, now);
+        menu.login.visible = expired;
         menu.percent.text = formatPercent(session);
         const displayed = {sesion: session, semana: week};
         for (const [label, valueKey] of LIMITS) {

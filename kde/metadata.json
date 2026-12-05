@@ -4,7 +4,7 @@
     "Name": "LUSE",
     "Description": "Claude Code and Codex usage in your panel",
     "Icon": "utilities-system-monitor",
-    "Version": "1.1.0",
+    "Version": "1.1.1",
     "License": "MIT",
     "Category": "System Information",
     "Authors": [
