@@ -5,7 +5,7 @@ mod recursos;
 
 use luse_core::{avisos, closego, cuentas, renovar, rutas, statusline, uso};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,7 +24,7 @@ struct Compartido {
     bandeja_conocida: AtomicBool,
     closego: Mutex<Option<Arc<AtomicBool>>>,
     muestreo: Mutex<recursos::Muestreo>,
-    bandejas: Mutex<HashSet<String>>,
+    bandejas: Mutex<Vec<String>>,
 }
 
 fn milis() -> u64 {
@@ -108,30 +108,45 @@ fn texto_bandeja(detalle: &cuentas::Detalle, d: Option<&uso::Datos>) -> String {
     format!("{titulo} — {pct}")
 }
 
-fn actualizar_bandeja(app: &AppHandle, datos: &BTreeMap<String, uso::Datos>) {
+fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) {
     let preferencias = preferencias_guardadas();
     let libre = preferencias["libre"].as_bool().unwrap_or(false);
     let circulo = preferencias["circulo"].as_bool().unwrap_or(false);
     let claro = icono::tema_claro();
-    let detalles: BTreeMap<_, _> = cuentas::detalles().into_iter().collect();
-    let activas: HashSet<String> = detalles.iter().filter(|(_, detalle)| detalle.activa).map(|(id, _)| id.clone()).collect();
-    let compartido = app.state::<Compartido>();
-    let (obsoletas, nuevas): (Vec<String>, Vec<String>) = {
-        let bandejas = compartido.bandejas.lock().unwrap();
-        (bandejas.difference(&activas).cloned().collect(), activas.difference(&bandejas).cloned().collect())
-    };
-    for id in obsoletas {
-        let _ = app.remove_tray_by_id(&id);
-        compartido.bandejas.lock().unwrap().remove(&id);
+    let detalles_ordenados = cuentas::detalles();
+    let mut visibles: Vec<String> = detalles_ordenados
+        .iter()
+        .filter(|(_, detalle)| detalle.activa && detalle.barra)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let detalles: BTreeMap<_, _> = detalles_ordenados.into_iter().collect();
+    if visibles.iter().all(|id| !datos.contains_key(id)) {
+        visibles.push("luse".into());
     }
-    for id in nuevas {
-        if let Some(detalle) = detalles.get(&id) {
-            if app.tray_by_id(&id).is_some() || crear_bandeja(app, &id, &detalle.servicio).is_ok() {
-                compartido.bandejas.lock().unwrap().insert(id);
+    let compartido = app.state::<Compartido>();
+    let actuales = compartido.bandejas.lock().unwrap().clone();
+    if actuales != visibles {
+        for id in actuales {
+            let _ = app.remove_tray_by_id(&id);
+        }
+        let mut creadas = Vec::new();
+        for id in &visibles {
+            let servicio = detalles.get(id).map(|detalle| detalle.servicio.as_str()).unwrap_or("LUSE");
+            if crear_bandeja(app, id, servicio).is_ok() {
+                creadas.push(id.clone());
             }
         }
+        *compartido.bandejas.lock().unwrap() = creadas;
     }
-    for id in &activas {
+    for id in &visibles {
+        if id == "luse" {
+            if let Some(t) = app.tray_by_id(id) {
+                let _ = t.set_icon(Some(icono::dibujar("LUSE", None, None, None, false, claro, circulo)));
+                let _ = t.set_tooltip(Some("LUSE"));
+                let _ = t.set_visible(true);
+            }
+            continue;
+        }
         let Some(detalle) = detalles.get(id) else { continue };
         if let Some(t) = app.tray_by_id(id) {
             let d = datos.get(id);
@@ -150,10 +165,6 @@ fn actualizar_bandeja(app: &AppHandle, datos: &BTreeMap<String, uso::Datos>) {
             let _ = t.set_tooltip(Some(texto_bandeja(detalle, d)));
             let _ = t.set_visible(true);
         }
-    }
-    if let Some(t) = app.tray_by_id("LUSE") {
-        let _ = t.set_icon(Some(icono::dibujar("LUSE", None, None, None, false, claro, circulo)));
-        let _ = t.set_visible(datos.is_empty());
     }
 }
 
@@ -324,6 +335,27 @@ fn activar_cuentas(app: AppHandle, cambios: Value) -> Value {
 }
 
 #[tauri::command]
+fn editar_cuentas(app: AppHandle, cambios: Value) -> Value {
+    let resultado = cuentas::editar(&cambios);
+    let datos = uso::consultar(false, false);
+    actualizar_bandeja(&app, &datos);
+    let _ = app.emit("datos", &datos);
+    despertar(&app.state::<Compartido>());
+    resultado
+}
+
+#[tauri::command]
+fn ordenar_cuentas(app: AppHandle, ids: Vec<String>) -> Value {
+    let resultado = cuentas::ordenar(&ids);
+    let datos = uso::consultar(false, false);
+    actualizar_bandeja(&app, &datos);
+    let _ = app.emit("datos", &datos);
+    let _ = app.emit("renovar", renovar::estado_json());
+    despertar(&app.state::<Compartido>());
+    resultado
+}
+
+#[tauri::command]
 fn agregar_cuenta(app: AppHandle, servicio: String) -> Value {
     let mut resultado = cuentas::agregar(&servicio);
     if resultado.ok {
@@ -449,6 +481,8 @@ fn main() {
             avisos_probar,
             cuentas,
             activar_cuentas,
+            editar_cuentas,
+            ordenar_cuentas,
             agregar_cuenta,
             eliminar_cuenta,
             usar_cuenta,
@@ -479,7 +513,6 @@ fn main() {
                 });
             }
 
-            crear_bandeja(&handle, "LUSE", "LUSE")?;
             actualizar_bandeja(&handle, &uso::consultar(false, false));
             std::thread::spawn(move || ciclo(handle));
             Ok(())

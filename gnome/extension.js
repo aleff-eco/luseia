@@ -93,6 +93,10 @@ const TEXTOS = {
         confirmar: 'Confirmar',
         usar: 'Usar',
         eliminar: 'Eliminar',
+        subir: 'Subir',
+        bajar: 'Bajar',
+        mostrarBarra: 'Mostrar en la barra',
+        renombrar: 'Cambiar nombre',
         cuentasTitulo: 'Cuentas',
         anadirCuenta: 'Añadir cuenta',
         sinSesion: 'Sin sesión',
@@ -172,6 +176,10 @@ const TEXTOS = {
         confirmar: 'Confirm',
         usar: 'Use',
         eliminar: 'Remove',
+        subir: 'Move up',
+        bajar: 'Move down',
+        mostrarBarra: 'Show in panel',
+        renombrar: 'Rename',
         cuentasTitulo: 'Accounts',
         anadirCuenta: 'Add account',
         sinSesion: 'Signed out',
@@ -823,13 +831,16 @@ class UsageIndicator extends PanelMenu.Button {
         this._accountsBox.destroy_all_children();
         const ids = Object.keys(this._cuentas);
         const activas = ids.filter(id => this._cuentas[id].activa !== false).length;
-        for (const id of ids) {
+        for (const [indice, id] of ids.entries()) {
             const info = this._cuentas[id];
+            const fila = new St.BoxLayout({vertical: true, x_expand: true});
             const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+            const acciones = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-account-actions'});
             const logo = new St.Icon({gicon: icono(`${(info.servicio ?? id).toLowerCase()}-symbolic`), icon_size: PANEL_LOGO_SIZE,
                 y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-logo'});
             const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-            identity.add_child(new St.Label({text: `${info.servicio ?? id}  ${info.iniciales ?? ''}`}));
+            const title = new St.Label({text: `${info.servicio ?? id}  ${info.iniciales ?? ''}`});
+            identity.add_child(title);
             const status = new St.Label({
                 text: info.sesion ? `${info.nombre ?? ''}${info.plan ? ` · ${info.plan}` : ''}` : T.sinSesion,
                 style_class: 'ai-uso-note',
@@ -840,11 +851,56 @@ class UsageIndicator extends PanelMenu.Button {
             line.add_child(logo);
             line.add_child(identity);
             const accion = (label, cb) => {
-                const chip = this._createChip(label, cb);
-                chip.y_align = Clutter.ActorAlign.CENTER;
-                line.add_child(chip);
+                const chip = new St.Button({label, can_focus: true, style_class: 'ai-uso-chip', y_align: Clutter.ActorAlign.CENTER});
+                chip.connect('clicked', cb);
+                acciones.add_child(chip);
                 return chip;
             };
+            const boton = (iconName, nombre, cb) => {
+                const control = new St.Button({can_focus: true, accessible_name: nombre, style_class: 'ai-uso-icon-button',
+                    child: new St.Icon({icon_name: iconName, icon_size: 16})});
+                control.connect('clicked', cb);
+                acciones.add_child(control);
+                return control;
+            };
+            for (const [iconName, nombre, paso] of [['go-up-symbolic', T.subir, -1], ['go-down-symbolic', T.bajar, 1]]) {
+                const destino = indice + paso;
+                const flecha = boton(iconName, nombre, () => {
+                    const orden = [...ids];
+                    orden.splice(destino, 0, orden.splice(indice, 1)[0]);
+                    this._cuentaAccion('--ordenar-cuentas', JSON.stringify(orden));
+                });
+                flecha.reactive = destino >= 0 && destino < ids.length;
+                flecha.opacity = flecha.reactive ? 255 : 90;
+            }
+            boton(info.barra === false ? 'view-conceal-symbolic' : 'view-reveal-symbolic', T.mostrarBarra,
+                () => this._cuentaAccion('--editar-cuentas', JSON.stringify({[id]: {barra: info.barra === false}}))).opacity =
+                info.barra === false ? 150 : 255;
+            boton('document-edit-symbolic', T.renombrar, () => {
+                const entry = new St.Entry({text: info.alias ?? '', hint_text: info.original ?? '', can_focus: true, x_expand: true});
+                entry.clutter_text.max_length = 24;
+                identity.replace_child(title, entry);
+                let hecho = false;
+                const terminar = texto => {
+                    if (hecho)
+                        return;
+                    hecho = true;
+                    identity.replace_child(entry, title);
+                    if (texto !== null)
+                        this._cuentaAccion('--editar-cuentas', JSON.stringify({[id]: {alias: texto}}));
+                };
+                entry.clutter_text.connect('activate', () => terminar(entry.text));
+                entry.clutter_text.connect('key-focus-out', () => terminar(entry.text));
+                entry.clutter_text.connect('key-press-event', (_actor, event) => {
+                    if (event.get_key_symbol() !== Clutter.KEY_Escape)
+                        return Clutter.EVENT_PROPAGATE;
+                    terminar(null);
+                    return Clutter.EVENT_STOP;
+                });
+                entry.grab_key_focus();
+                entry.clutter_text.set_selection(0, -1);
+            });
+            acciones.add_child(new St.Widget({x_expand: true}));
             if (!info.sesion)
                 accion(T.iniciarSesionBoton, () => this._login(id));
             else if (!info.predeterminada && ids.some(o => this._cuentas[o].servicio === info.servicio && this._cuentas[o].predeterminada))
@@ -874,7 +930,9 @@ class UsageIndicator extends PanelMenu.Button {
             button.opacity = button.reactive ? 255 : 128;
             button.connect('clicked', () => this._cuentaAccion('--activar-cuentas', JSON.stringify({[id]: info.activa === false})));
             line.add_child(button);
-            this._accountsBox.add_child(line);
+            fila.add_child(line);
+            fila.add_child(acciones);
+            this._accountsBox.add_child(fila);
         }
     }
 
@@ -883,7 +941,7 @@ class UsageIndicator extends PanelMenu.Button {
             if (data?.ok === false && data.mensaje)
                 Main.notify(T.cabecera, data.mensaje);
             this._loadCuentas();
-            this.refresh(true);
+            this.refresh(!['--editar-cuentas', '--ordenar-cuentas'].includes(bandera));
             this._aiUso(['--renovar-estado'], estado => {
                 this._renovar = estado;
                 this._syncRenovar();
@@ -1702,11 +1760,15 @@ class UsageIndicator extends PanelMenu.Button {
         this._serviceOrder = serviceOrder;
     }
 
+    _panelVacio() {
+        return !this._serviceOrder.some(name => this._data[name]?.barra !== false);
+    }
+
     _syncServiceActors() {
         const visibleServices = new Set(this._serviceOrder);
         for (const [name, service] of Object.entries(this._services)) {
             const visible = visibleServices.has(name);
-            service.panel.box.visible = visible;
+            service.panel.box.visible = visible && this._data[name]?.barra !== false;
             service.menu.item.visible = visible && !this._settingsOpen;
         }
 
@@ -1714,7 +1776,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._emptyItem.visible = empty && !this._settingsOpen &&
             !Object.values(this._cuentas ?? {}).some(info => info.activa !== false && !info.sesion);
         this._syncLogin();
-        this._panelEmpty.visible = empty && !this._closeGo;
+        this._panelEmpty.visible = this._panelVacio() && !this._closeGo;
         for (const [index, name] of this._serviceOrder.entries()) {
             const service = this._services[name];
             this._panelBox.set_child_at_index(service.panel.box, index + 2);
@@ -1732,7 +1794,7 @@ class UsageIndicator extends PanelMenu.Button {
     _setCloseGoState(active) {
         this._closeGo = active;
         this._closeGoPanelIcon.visible = active;
-        this._panelEmpty.visible = this._serviceOrder.length === 0 && !active;
+        this._panelEmpty.visible = this._panelVacio() && !active;
         this._closeGoSwitch.state = active;
         this._closeGoButton.accessible_name = active
             ? T.desactivarCloseGo

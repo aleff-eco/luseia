@@ -520,9 +520,9 @@ mod tests {
         assert!(decidir_uso(&cfg, &mut estado, &datos(85.0, 5000.0), &fresh, 1000.0, true).is_empty());
         assert!(decidir_uso(&cfg, &mut estado, &datos(85.0, 5000.0), &fresh, 1100.0, true).is_empty());
         let avisos = decidir_uso(&cfg, &mut estado, &datos(96.0, 5000.0), &fresh, 1200.0, true);
-        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo == "Claude al 95 %"));
+        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo.starts_with("Claude") && aviso.titulo.ends_with(" al 95 %")));
         let avisos = decidir_uso(&cfg, &mut estado, &datos(85.0, 8000.0), &fresh, 5100.0, true);
-        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo == "Claude al 80 %"));
+        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo.starts_with("Claude") && aviso.titulo.ends_with(" al 80 %")));
     }
 
     #[test]

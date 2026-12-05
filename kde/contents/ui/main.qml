@@ -23,6 +23,7 @@ PlasmoidItem {
     readonly property var sinSesion: Object.keys(cuentas).filter(n => cuentas[n].activa !== false && !cuentas[n].sesion && servicios.indexOf(n) < 0)
     readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
+    readonly property var enBarra: servicios.filter(n => datos[n].barra !== false)
     readonly property bool circulo: Plasmoid.configuration.circulo
     readonly property int pestana: Plasmoid.configuration.pestana
     readonly property bool libre: Plasmoid.configuration.libre
@@ -70,6 +71,11 @@ PlasmoidItem {
     }
     function json(cambios) {
         return "'" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'"
+    }
+    function editarCuenta(id, cambios) {
+        const todo = {}
+        todo[id] = cambios
+        ai("--editar-cuentas " + json(todo))
     }
     function cambiarAvisos(cambios) {
         avisos = Object.assign({}, avisos, cambios)
@@ -149,7 +155,7 @@ PlasmoidItem {
                 } catch (e) {}
                 if (source.indexOf("--agregar-cuenta") >= 0) revisarCuentas.restart()
                 root.ai("--cuentas")
-                root.actualizar(true)
+                root.actualizar(!/--(editar|ordenar)-cuentas/.test(source))
                 root.ai("--renovar-estado")
             } else if (source.indexOf("--iniciar-sesion") >= 0) {
                 try {
@@ -366,7 +372,7 @@ PlasmoidItem {
             spacing: Kirigami.Units.largeSpacing
 
             Kirigami.Icon {
-                visible: root.servicios.length === 0
+                visible: root.enBarra.length === 0
                 source: root.iconos + "luse-symbolic.svg"
                 isMask: true
                 color: root.texto
@@ -383,7 +389,7 @@ PlasmoidItem {
             }
 
             Repeater {
-                model: root.servicios
+                model: root.enBarra
                 RowLayout {
                     id: item
                     required property string modelData
@@ -418,7 +424,11 @@ PlasmoidItem {
         property string subtitulo
         property bool activo: false
         property bool bloqueado: false
+        property bool editando: false
+        property string alias
+        property string ayuda
         signal cambiado(bool valor)
+        signal renombrado(string texto)
         Layout.fillWidth: true
         spacing: Kirigami.Units.largeSpacing
         Item {
@@ -436,8 +446,19 @@ PlasmoidItem {
             spacing: 0
             Layout.fillWidth: true
             PlasmaComponents.Label {
+                visible: !fila.editando
                 text: fila.titulo
                 font.weight: Font.DemiBold
+            }
+            PlasmaComponents.TextField {
+                visible: fila.editando
+                Layout.fillWidth: true
+                placeholderText: fila.ayuda
+                maximumLength: 24
+                onVisibleChanged: if (visible) { text = fila.alias; forceActiveFocus(); selectAll() }
+                onAccepted: { fila.renombrado(text); fila.editando = false }
+                onActiveFocusChanged: if (!activeFocus && fila.editando) { fila.renombrado(text); fila.editando = false }
+                Keys.onEscapePressed: fila.editando = false
             }
             PlasmaComponents.Label {
                 text: fila.subtitulo
@@ -784,12 +805,17 @@ PlasmoidItem {
                         ColumnLayout {
                             id: filaCuenta
                             required property string modelData
+                            required property int index
                             readonly property var c: root.cuentas[modelData] || {}
                             readonly property bool principal: Object.keys(root.cuentas).some(n => root.cuentas[n].servicio === c.servicio && root.cuentas[n].predeterminada)
                             property bool confirmar: false
                             Layout.fillWidth: true
                             spacing: 0
                             Fila {
+                                id: filaDatos
+                                alias: filaCuenta.c.alias || ""
+                                ayuda: filaCuenta.c.original || ""
+                                onRenombrado: texto => root.editarCuenta(filaCuenta.modelData, { alias: texto })
                                 fuente: root.iconos + (filaCuenta.c.servicio || "claude").toLowerCase() + "-symbolic.svg"
                                 titulo: filaCuenta.c.servicio + "  " + (filaCuenta.c.iniciales || "")
                                 subtitulo: !filaCuenta.c.sesion ? root.t("Sin sesión", "Signed out")
@@ -804,6 +830,33 @@ PlasmoidItem {
                             }
                             RowLayout {
                                 Layout.fillWidth: true
+                                Repeater {
+                                    model: [["go-up-symbolic", root.t("Subir", "Move up"), -1], ["go-down-symbolic", root.t("Bajar", "Move down"), 1]]
+                                    PlasmaComponents.ToolButton {
+                                        id: flecha
+                                        required property var modelData
+                                        readonly property int destino: filaCuenta.index + modelData[2]
+                                        icon.name: modelData[0]
+                                        enabled: destino >= 0 && destino < Object.keys(root.cuentas).length
+                                        PlasmaComponents.ToolTip { text: flecha.modelData[1] }
+                                        onClicked: {
+                                            const ids = Object.keys(root.cuentas)
+                                            ids.splice(destino, 0, ids.splice(filaCuenta.index, 1)[0])
+                                            root.ai("--ordenar-cuentas " + root.json(ids))
+                                        }
+                                    }
+                                }
+                                PlasmaComponents.ToolButton {
+                                    icon.name: filaCuenta.c.barra === false ? "view-hidden-symbolic" : "view-visible-symbolic"
+                                    opacity: filaCuenta.c.barra === false ? 0.6 : 1
+                                    PlasmaComponents.ToolTip { text: root.t("Mostrar en la barra", "Show in panel") }
+                                    onClicked: root.editarCuenta(filaCuenta.modelData, { barra: filaCuenta.c.barra === false })
+                                }
+                                PlasmaComponents.ToolButton {
+                                    icon.name: "edit-rename-symbolic"
+                                    PlasmaComponents.ToolTip { text: root.t("Cambiar nombre", "Rename") }
+                                    onClicked: filaDatos.editando = true
+                                }
                                 Item { Layout.fillWidth: true }
                                 PlasmaComponents.ToolButton {
                                     visible: !filaCuenta.c.sesion

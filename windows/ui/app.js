@@ -12,6 +12,7 @@ const TEXTOS = es ? {
     sinSesion: 'Sin sesión', cliNoInstalada: 'CLI no instalada', iniciarSesion: 'Iniciar sesión', instalar: 'Instalar',
     sinCli: (n, c) => `${n} no está instalado. Instálalo con: ${c}`, fallaSesion: e => `No se pudo abrir el inicio de sesión: ${e}`,
     copiar: 'Copiar', copiado: 'Copiado', probar: 'Probar', usar: 'Usar', eliminar: 'Eliminar', anadirCuenta: 'Añadir cuenta',
+    subir: 'Subir', bajar: 'Bajar', mostrarBarra: 'Mostrar en la barra', ocultarBarra: 'Ocultar de la barra', cambiarNombre: 'Cambiar nombre',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
@@ -22,6 +23,7 @@ const TEXTOS = es ? {
     sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
     sinCli: (n, c) => `${n} is not installed. Install it with: ${c}`, fallaSesion: e => `Couldn't open sign-in: ${e}`,
     copiar: 'Copy', copiado: 'Copied', probar: 'Test', usar: 'Use', eliminar: 'Remove', anadirCuenta: 'Add account',
+    subir: 'Move up', bajar: 'Move down', mostrarBarra: 'Show in panel', ocultarBarra: 'Hide from panel', cambiarNombre: 'Rename',
 };
 const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
@@ -40,6 +42,7 @@ const PESTANAS = ['general', 'fresh', 'avisos'];
 
 const $ = id => document.getElementById(id);
 const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false, cuentas: {}};
+let editandoCuenta = null;
 
 const hora = h => `${String(h % 24).padStart(2, '0')}:00`;
 const reloj = ts => new Date(ts * 1000).toLocaleTimeString(navigator.language, {hour: '2-digit', minute: '2-digit', hour12: false});
@@ -94,6 +97,22 @@ function elemento(etiqueta, clase, texto) {
     if (texto !== undefined)
         e.textContent = texto;
     return e;
+}
+
+const ICONOS_CUENTA = {
+    subir: '<svg viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4" /></svg>',
+    bajar: '<svg viewBox="0 0 16 16"><path d="M8 3v10m-4-4 4 4 4-4" /></svg>',
+    ojo: '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z" /><circle cx="8" cy="8" r="2" /></svg>',
+    oculto: '<svg viewBox="0 0 16 16"><path d="M2 2l12 12M6.6 4.2A7 7 0 0 1 8 4c4.1 0 6.5 4 6.5 4a11 11 0 0 1-1.7 2.1M9.5 11.8A7 7 0 0 1 8 12c-4.1 0-6.5-4-6.5-4a11 11 0 0 1 1.8-2.2" /></svg>',
+    lapiz: '<svg viewBox="0 0 16 16"><path d="m3 11-.5 2.5L5 13l7.7-7.7-2-2L3 11Zm6.7-6.7 2 2" /></svg>',
+};
+
+function botonIcono(icono, etiqueta) {
+    const boton = elemento('button', 'cuenta-icono');
+    boton.innerHTML = ICONOS_CUENTA[icono];
+    boton.setAttribute('aria-label', etiqueta);
+    boton.title = etiqueta;
+    return boton;
 }
 
 function pintarServicios() {
@@ -269,14 +288,80 @@ const metricaVisible = m => estado.prefs[m] !== false;
 function pintarServiciosConfiguracion() {
     const entradas = Object.entries(estado.cuentas);
     const activas = entradas.filter(([, cuenta]) => cuenta.activa).length;
-    $('servicios-config').replaceChildren(...entradas.map(([nombre, cuenta]) => {
-        const fila = elemento('div', 'fila');
+    $('servicios-config').replaceChildren(...entradas.map(([nombre, cuenta], indice) => {
+        const fila = elemento('div', 'cuenta-fila');
+        fila.setAttribute('role', 'listitem');
+        const principal = elemento('div', 'cuenta-principal');
         const logo = elemento('span', 'logo cuenta-logo');
         logo.innerHTML = estado.logos[cuenta.servicio] || '';
         logo.append(elemento('small', 'cuenta-iniciales', cuenta.iniciales));
         const texto = elemento('div', 'fila-texto');
-        texto.append(elemento('strong', '', cuenta.servicio), elemento('small', '', cuenta.nombre || cuenta.plan || ''));
+        if (editandoCuenta === nombre) {
+            const campo = elemento('input', 'cuenta-nombre-input');
+            campo.value = cuenta.alias || '';
+            campo.placeholder = cuenta.original || '';
+            campo.maxLength = 24;
+            campo.autocomplete = 'off';
+            campo.setAttribute('aria-label', TEXTOS.cambiarNombre);
+            let finalizado = false;
+            const terminar = guardar => {
+                if (finalizado)
+                    return;
+                finalizado = true;
+                editandoCuenta = null;
+                if (guardar)
+                    editarCuenta(nombre, {alias: campo.value});
+                else
+                    pintarServiciosConfiguracion();
+            };
+            campo.onkeydown = evento => {
+                if (evento.key === 'Enter') {
+                    evento.preventDefault();
+                    terminar(true);
+                } else if (evento.key === 'Escape') {
+                    evento.preventDefault();
+                    evento.stopPropagation();
+                    terminar(false);
+                }
+            };
+            campo.onblur = () => terminar(true);
+            texto.append(campo);
+        } else {
+            texto.append(elemento('strong', '', cuenta.nombre || cuenta.original || cuenta.servicio));
+        }
+        const ayuda = [cuenta.servicio, cuenta.alias && cuenta.original, cuenta.plan].filter(Boolean).join(' · ');
+        texto.append(elemento('small', '', ayuda));
+        const boton = elemento('button', 'interruptor');
+        const activa = cuenta.activa;
+        boton.setAttribute('role', 'switch');
+        boton.setAttribute('aria-label', nombre);
+        boton.setAttribute('aria-checked', String(activa));
+        boton.disabled = activa && activas === 1;
+        boton.onclick = () => cambiarServicio(nombre, !activa);
+        principal.append(logo, texto, boton);
+
         const acciones = elemento('div', 'cuenta-acciones');
+        const subir = botonIcono('subir', TEXTOS.subir);
+        subir.disabled = indice === 0;
+        subir.onclick = () => moverCuenta(nombre, -1);
+        const bajar = botonIcono('bajar', TEXTOS.bajar);
+        bajar.disabled = indice === entradas.length - 1;
+        bajar.onclick = () => moverCuenta(nombre, 1);
+        const barra = botonIcono(cuenta.barra ? 'ojo' : 'oculto', cuenta.barra ? TEXTOS.ocultarBarra : TEXTOS.mostrarBarra);
+        barra.setAttribute('aria-pressed', String(cuenta.barra));
+        barra.onclick = () => editarCuenta(nombre, {barra: !cuenta.barra});
+        const editar = botonIcono('lapiz', TEXTOS.cambiarNombre);
+        editar.onclick = () => {
+            editandoCuenta = nombre;
+            pintarServiciosConfiguracion();
+            requestAnimationFrame(() => $('servicios-config').querySelector('.cuenta-nombre-input')?.focus());
+        };
+        acciones.append(subir, bajar, barra, editar);
+        if (!cuenta.sesion) {
+            const sesion = elemento('button', 'chip', TEXTOS.iniciarSesion);
+            sesion.onclick = () => iniciarSesion(nombre);
+            acciones.append(sesion);
+        }
         const hayPredeterminada = entradas.some(([, otra]) => otra.servicio === cuenta.servicio && otra.predeterminada);
         if (!cuenta.predeterminada && hayPredeterminada) {
             const usar = elemento('button', 'chip', TEXTOS.usar);
@@ -286,14 +371,7 @@ function pintarServiciosConfiguracion() {
         const eliminar = elemento('button', `chip eliminar-cuenta${confirmaciones.has(nombre) ? ' confirmar' : ''}`, confirmaciones.has(nombre) ? TEXTOS.confirmar : TEXTOS.eliminar);
         eliminar.onclick = () => eliminarCuenta(nombre);
         acciones.append(eliminar);
-        const boton = elemento('button', 'interruptor');
-        const activa = cuenta.activa;
-        boton.setAttribute('role', 'switch');
-        boton.setAttribute('aria-label', nombre);
-        boton.setAttribute('aria-checked', String(activa));
-        boton.disabled = activa && activas === 1;
-        boton.onclick = () => cambiarServicio(nombre, !activa);
-        fila.append(logo, texto, acciones, boton);
+        fila.append(principal, acciones);
         return fila;
     }));
     ajustarAlto();
@@ -345,6 +423,54 @@ async function cambiarPreferencias(cambios) {
     pintarServicios();
     estado.prefs = await invoke('guardar_preferencias', {cambios});
     pintarPreferencias();
+}
+
+const normalizarAlias = alias => [...alias.trim().split(/\s+/u).filter(Boolean).join(' ')].slice(0, 24).join('').trim();
+
+function repintarCuentas() {
+    pintarServiciosConfiguracion();
+    pintarServicios();
+    pintarRenovar();
+}
+
+async function editarCuenta(nombre, cambios) {
+    const anterior = estado.cuentas;
+    const cuenta = {...estado.cuentas[nombre]};
+    if (typeof cambios.barra === 'boolean')
+        cuenta.barra = cambios.barra;
+    if (typeof cambios.alias === 'string') {
+        cuenta.alias = normalizarAlias(cambios.alias) || null;
+        cuenta.nombre = cuenta.alias || cuenta.original;
+    }
+    estado.cuentas = {...estado.cuentas, [nombre]: cuenta};
+    repintarCuentas();
+    try {
+        estado.cuentas = await invoke('editar_cuentas', {cambios: {[nombre]: cambios}});
+    } catch (error) {
+        estado.cuentas = anterior;
+        mostrarError(String(error));
+    }
+    repintarCuentas();
+}
+
+async function moverCuenta(nombre, paso) {
+    const ids = Object.keys(estado.cuentas);
+    const origen = ids.indexOf(nombre);
+    const destino = Math.max(0, Math.min(ids.length - 1, origen + paso));
+    if (origen < 0 || origen === destino)
+        return;
+    [ids[origen], ids[destino]] = [ids[destino], ids[origen]];
+    const anterior = estado.cuentas;
+    estado.cuentas = Object.fromEntries(ids.map(id => [id, estado.cuentas[id]]));
+    repintarCuentas();
+    try {
+        estado.cuentas = await invoke('ordenar_cuentas', {ids});
+        estado.renovar = await invoke('renovar_estado');
+    } catch (error) {
+        estado.cuentas = anterior;
+        mostrarError(String(error));
+    }
+    repintarCuentas();
 }
 
 async function cambiarServicio(nombre, activa) {

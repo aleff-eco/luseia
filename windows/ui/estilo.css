@@ -52,7 +52,7 @@ button {
   cursor: pointer;
 }
 
-button:focus-visible, select:focus-visible {
+button:focus-visible, select:focus-visible, input:focus-visible {
   outline: 2px solid var(--acento);
   outline-offset: 2px;
 }
@@ -111,10 +111,19 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .fila-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fila-texto strong { font-weight: 600; }
 .fila-texto small { color: var(--suave); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cuenta-fila { display: flex; flex-direction: column; gap: 4px; }
+.cuenta-principal { display: flex; align-items: center; gap: 12px; min-height: 32px; }
 .cuenta-logo { position: relative; flex: none; }
 .cuenta-iniciales { position: absolute; right: -4px; bottom: -3px; min-width: 14px; padding: 0 2px; border-radius: 5px; background: var(--fondo); color: var(--suave); font-size: 8px; font-weight: 700; line-height: 11px; text-align: center; }
 .cuenta-acciones { display: flex; align-items: center; gap: 4px; flex: none; }
 .cuenta-acciones .chip { padding-inline: 7px; }
+.cuenta-fila .cuenta-acciones { flex-wrap: wrap; gap: 2px; padding-left: 44px; }
+.cuenta-icono { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 99px; color: var(--suave); transition: background var(--duracion) ease-out, color var(--duracion) ease-out; }
+.cuenta-icono:hover { background: var(--pista); color: var(--texto); }
+.cuenta-icono:active { background: color-mix(in oklch, var(--pista), var(--texto) 10%); }
+.cuenta-icono:disabled { opacity: 0.3; cursor: default; }
+.cuenta-icono[aria-pressed="true"] { color: var(--acento); }
+.cuenta-nombre-input { width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--pista); border-radius: 7px; background: var(--fondo); color: var(--texto); font: inherit; font-weight: 600; user-select: text; }
 .eliminar-cuenta.confirmar { background: var(--critico); color: oklch(0.99 0 0); font-weight: 600; }
 .agregar-cuenta { min-height: 32px; justify-content: space-between; }
 
