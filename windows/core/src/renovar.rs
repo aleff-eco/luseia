@@ -1,4 +1,4 @@
-use crate::{avisos, closego, ping, rutas, statusline, tarea, uso};
+use crate::{avisos, closego, cuentas, ping, rutas, statusline, tarea, uso};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 pub const MARGEN: i64 = 60;
 pub const VENTANA: i64 = 5 * 3600;
-pub const SERVICIOS: [&str; 2] = ["Claude", "Codex"];
 const HISTORIAL: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,7 +25,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             activo: false,
-            cuentas: BTreeMap::from([("Claude".to_string(), true), ("Codex".to_string(), false)]),
+            cuentas: BTreeMap::new(),
             elegidas: false,
             desde: 6,
             hasta: 24,
@@ -112,8 +111,9 @@ pub fn validar(cambios: &Value, cfg: &Config) -> Config {
     }
     if let Some(cuentas) = cambios.get("cuentas").and_then(Value::as_object) {
         nuevo.elegidas = true;
+        let validas: Vec<String> = crate::cuentas::lista().into_iter().map(|cuenta| cuenta.id).collect();
         for (nombre, valor) in cuentas {
-            if let (true, Some(b)) = (SERVICIOS.contains(&nombre.as_str()), valor.as_bool()) {
+            if let (true, Some(b)) = (validas.contains(nombre) || cfg.cuentas.contains_key(nombre), valor.as_bool()) {
                 nuevo.cuentas.insert(nombre.clone(), b);
             }
         }
@@ -186,26 +186,23 @@ pub fn anotar(estado: &mut Estado, nombre: &str, res: &ping::Resultado, ahora: f
     estado.historial.drain(..sobra);
 }
 
-fn cuentas_efectivas(
-    mut cfg: Config,
-    activa: impl Fn(&str) -> bool,
-    sesion_iniciada: impl Fn(&str) -> bool,
-) -> Config {
+fn cuentas_efectivas(mut cfg: Config, disponibles: impl IntoIterator<Item = (String, bool)>) -> Config {
     if cfg.elegidas {
         return cfg;
     }
-    cfg.cuentas = SERVICIOS
-        .iter()
-        .map(|nombre| (nombre.to_string(), activa(nombre) && sesion_iniciada(nombre)))
-        .collect();
-    if !cfg.cuentas.values().any(|activa| *activa) {
-        cfg.cuentas = BTreeMap::from([("Claude".to_string(), true), ("Codex".to_string(), false)]);
-    }
+    cfg.cuentas = disponibles.into_iter().collect();
     cfg
 }
 
 pub fn config() -> Config {
-    cuentas_efectivas(rutas::leer_como(&rutas::renovar()), uso::activa, uso::sesion_iniciada)
+    let disponibles = cuentas::lista()
+        .into_iter()
+        .map(|cuenta| {
+            let activa = cuenta.activa && cuentas::sesion_iniciada(&cuenta);
+            (cuenta.id, activa)
+        })
+        .collect::<Vec<_>>();
+    cuentas_efectivas(rutas::leer_como(&rutas::renovar()), disponibles)
 }
 
 pub fn tick() -> Option<f64> {
@@ -214,8 +211,9 @@ pub fn tick() -> Option<f64> {
     let mut estado: Estado = rutas::leer_como(&rutas::estado());
     let datos = uso::consultar(false, false);
     let mut proximos = Vec::new();
-    for nombre in SERVICIOS {
-        if !(cfg.activo && cfg.cuentas.get(nombre).copied().unwrap_or(false) && uso::activa(nombre) && uso::sesion_iniciada(nombre)) {
+    for cuenta in cuentas::lista() {
+        let nombre = cuenta.id.as_str();
+        if !(cfg.activo && cfg.cuentas.get(nombre).copied().unwrap_or(false) && cuenta.activa && cuentas::sesion_iniciada(&cuenta)) {
             continue;
         }
         let d = datos.get(nombre).cloned().unwrap_or_default();
@@ -257,7 +255,7 @@ pub fn estado_json() -> Value {
         "hasta": cfg.hasta,
         "dias": cfg.dias,
         "despertar": cfg.despertar,
-        "disponibles": SERVICIOS.iter().filter(|n| uso::activa(n) && uso::sesion_iniciada(n)).collect::<Vec<_>>(),
+        "disponibles": cuentas::lista().into_iter().filter(|cuenta| cuenta.activa && cuentas::sesion_iniciada(cuenta)).map(|cuenta| cuenta.id).collect::<Vec<_>>(),
         "proximo": if cfg.activo { estado.proximo } else { None },
         "vista": vista,
         "historial": &estado.historial[desde..],
@@ -272,6 +270,7 @@ pub fn restablecer() -> Value {
         let _ = std::fs::remove_file(ruta);
     }
     let _ = std::fs::remove_dir_all(rutas::ping());
+    let _ = std::fs::remove_file(rutas::cuentas());
     let _ = std::fs::remove_file(rutas::servicios());
     let _ = std::fs::remove_file(rutas::avisos());
     let _ = std::fs::remove_file(rutas::avisos_estado());
@@ -285,7 +284,7 @@ pub fn restablecer() -> Value {
 pub fn cambiar(cambios: &Value) -> Value {
     let previo = config();
     let mut cfg = validar(cambios, &previo);
-    cfg.rutas = SERVICIOS
+    cfg.rutas = ["Claude", "Codex"]
         .iter()
         .filter_map(|n| Some((n.to_string(), ping::binario(n, &previo)?.to_string_lossy().into_owned())))
         .collect();
@@ -304,7 +303,7 @@ mod tests {
     use super::*;
 
     fn resolver(cfg: Config, sesiones: &[&str]) -> Config {
-        cuentas_efectivas(cfg, |_| true, |nombre| sesiones.contains(&nombre))
+        cuentas_efectivas(cfg, ["Claude", "Codex"].into_iter().map(|nombre| (nombre.to_string(), sesiones.contains(&nombre))))
     }
 
     #[test]
@@ -322,7 +321,7 @@ mod tests {
     #[test]
     fn usa_claude_si_no_hay_sesiones() {
         let cfg = resolver(Config::default(), &[]);
-        assert_eq!(cfg.cuentas, Config::default().cuentas);
+        assert!(cfg.cuentas.values().all(|activa| !activa));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::renovar::Config;
-use crate::{rutas, uso};
+use crate::{cuentas, rutas, uso};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::io::{self, Read};
@@ -31,9 +31,13 @@ fn carpetas() -> Vec<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         v.push(PathBuf::from(appdata).join("npm"));
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        v.push(PathBuf::from(local).join("Programs").join("claude"));
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        v.extend([local.join("Programs").join("claude"), local.join("Microsoft").join("WinGet").join("Links")]);
     }
+    if let Some(programas) = std::env::var_os("ProgramFiles") {
+        v.push(PathBuf::from(programas).join("nodejs"));
+    }
+    v.push(home.join("scoop").join("shims"));
     if !cfg!(windows) {
         v.extend(["/usr/local/bin", "/usr/bin"].map(PathBuf::from));
     }
@@ -46,14 +50,23 @@ const CODEX_SIN: [&str; 21] = [
     "mentions_v2", "sleep_tool", "collaboration_modes", "guardian_approval", "remote_plugin", "realtime_conversation",
 ];
 
+fn entorno_cuenta(cmd: &mut Command, cuenta: &cuentas::Cuenta) {
+    if cuenta.servicio == "Claude" {
+        cmd.env("CLAUDE_CONFIG_DIR", &cuenta.dir);
+    } else {
+        cmd.env("CODEX_HOME", &cuenta.dir);
+    }
+}
+
 #[cfg(windows)]
-pub fn iniciar_sesion(nombre: &str, cfg: &Config) -> Result<(), String> {
+pub fn iniciar_sesion(id: &str, cfg: &Config) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    let ruta = binario(nombre, cfg).ok_or("cli")?;
-    let args = if nombre == "Claude" { "auth login" } else { "login" };
-    let ruta = ruta.to_string_lossy().replace('\'', "''");
+    let cuenta = cuentas::buscar(id).ok_or("cuenta")?;
+    let _ = binario(&cuenta.servicio, cfg).ok_or("cli")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().replace('\'', "''");
+    let id = id.replace('\'', "''");
     Command::new("cmd")
-        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -Command \"& '{ruta}' {args}\""))
+        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -Command \"& '{exe}' --login '{id}'\""))
         .creation_flags(0x0800_0000)
         .spawn()
         .map(|_| ())
@@ -61,7 +74,7 @@ pub fn iniciar_sesion(nombre: &str, cfg: &Config) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn iniciar_sesion(_nombre: &str, _cfg: &Config) -> Result<(), String> {
+pub fn iniciar_sesion(_id: &str, _cfg: &Config) -> Result<(), String> {
     Err("en Linux el inicio de sesión lo abre ai-uso".into())
 }
 
@@ -76,6 +89,47 @@ pub fn binario(nombre: &str, cfg: &Config) -> Option<PathBuf> {
     }
     let nombres = candidatos(nombre);
     carpetas().into_iter().flat_map(|c| nombres.iter().map(move |n| c.join(n))).find(|r| r.is_file())
+}
+
+pub fn login(id: &str, cfg: &Config) -> Result<i32, String> {
+    let cuenta = cuentas::buscar(id).ok_or_else(|| "cuenta no encontrada".to_string())?;
+    let ruta = binario(&cuenta.servicio, cfg).ok_or_else(|| "cli".to_string())?;
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(&ruta);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut cmd = Command::new(&ruta);
+    entorno_cuenta(&mut cmd, &cuenta);
+    if cuenta.servicio == "Claude" {
+        cmd.args(["auth", "login"]);
+    } else {
+        cmd.args(["login", "--device-auth"]);
+    }
+    cmd.status().map(|status| status.code().unwrap_or(1)).map_err(|e| e.to_string())
+}
+
+pub fn cerrar_sesion(cuenta: &cuentas::Cuenta) {
+    let cfg = crate::renovar::config();
+    let Some(ruta) = binario(&cuenta.servicio, &cfg) else { return };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(&ruta);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut cmd = Command::new(&ruta);
+    entorno_cuenta(&mut cmd, cuenta);
+    if cuenta.servicio == "Claude" {
+        cmd.args(["auth", "logout"]);
+    } else {
+        cmd.arg("logout");
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _ = ejecutar(cmd, Duration::from_secs(15));
 }
 
 fn eventos(salida: &str) -> impl Iterator<Item = Value> + '_ {
@@ -170,20 +224,24 @@ fn ejecutar(mut cmd: Command, limite: Duration) -> io::Result<Output> {
     })
 }
 
-pub fn ping(nombre: &str, cfg: &Config) -> Resultado {
-    let Some(ruta) = binario(nombre, cfg) else {
-        return Resultado { error: Some(format!("{} no encontrado", candidatos(nombre)[0])), ..Default::default() };
+pub fn ping(id: &str, cfg: &Config) -> Resultado {
+    let Some(cuenta) = cuentas::buscar(id) else {
+        return Resultado { error: Some("cuenta no encontrada".into()), ..Default::default() };
+    };
+    let Some(ruta) = binario(&cuenta.servicio, cfg) else {
+        return Resultado { error: Some(format!("{} no encontrado", candidatos(&cuenta.servicio)[0])), ..Default::default() };
     };
     let _ = std::fs::create_dir_all(rutas::ping());
     let mut path = vec![ruta.parent().map(PathBuf::from).unwrap_or_default()];
     path.extend(carpetas());
     let mut cmd = Command::new(&ruta);
+    entorno_cuenta(&mut cmd, &cuenta);
     cmd.current_dir(rutas::ping())
         .env("PATH", std::env::join_paths(path).unwrap_or_default())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if nombre == "Claude" {
+    if cuenta.servicio == "Claude" {
         cmd.env("MAX_THINKING_TOKENS", "0")
             .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
@@ -211,10 +269,10 @@ pub fn ping(nombre: &str, cfg: &Config) -> Resultado {
         Err(e) => return Resultado { error: Some(e.to_string()), ..Default::default() },
     };
     let texto = String::from_utf8_lossy(&salida.stdout);
-    let mut res = if nombre == "Claude" {
+    let mut res = if cuenta.servicio == "Claude" {
         let (res, limites) = resultado_claude(&texto, salida.status.success());
         if let Some(rl) = limites {
-            uso::recibir(&rl, None);
+            uso::recibir_para(&cuenta.id, &rl, None);
         }
         res
     } else {

@@ -56,12 +56,50 @@ fn segmento(
     pixmap.stroke_path(&ruta, pintura, &trazo, tiny_skia::Transform::identity(), None);
 }
 
-fn dibujar_numero(pixmap: &mut tiny_skia::Pixmap, valor: Option<f64>, usado: Option<f64>, frente: [u8; 3]) {
+fn patron(caracter: char) -> [u8; 5] {
+    match caracter {
+        'A' => [2, 5, 7, 5, 5], 'B' => [6, 5, 6, 5, 6], 'C' => [3, 4, 4, 4, 3],
+        'D' => [6, 5, 5, 5, 6], 'E' => [7, 4, 6, 4, 7], 'F' => [7, 4, 6, 4, 4],
+        'G' => [3, 4, 5, 5, 3], 'H' => [5, 5, 7, 5, 5], 'I' => [7, 2, 2, 2, 7],
+        'J' => [1, 1, 1, 5, 2], 'K' => [5, 5, 6, 5, 5], 'L' => [4, 4, 4, 4, 7],
+        'M' => [5, 7, 7, 5, 5], 'N' => [5, 7, 7, 7, 5], 'O' => [2, 5, 5, 5, 2],
+        'P' => [6, 5, 6, 4, 4], 'Q' => [2, 5, 5, 3, 1], 'R' => [6, 5, 6, 5, 5],
+        'S' => [3, 4, 2, 1, 6], 'T' => [7, 2, 2, 2, 2], 'U' => [5, 5, 5, 5, 7],
+        'V' => [5, 5, 5, 5, 2], 'W' => [5, 5, 7, 7, 5], 'X' => [5, 5, 2, 5, 5],
+        'Y' => [5, 5, 2, 2, 2], 'Z' => [7, 1, 2, 4, 7],
+        '0' => [7, 5, 5, 5, 7], '1' => [2, 6, 2, 2, 7], '2' => [6, 1, 2, 4, 7],
+        '3' => [6, 1, 2, 1, 6], '4' => [5, 5, 7, 1, 1], '5' => [7, 4, 6, 1, 6],
+        '6' => [3, 4, 6, 5, 2], '7' => [7, 1, 2, 2, 2], '8' => [2, 5, 2, 5, 2],
+        '9' => [2, 5, 3, 1, 6], _ => [0; 5],
+    }
+}
+
+fn dibujar_iniciales(pixmap: &mut tiny_skia::Pixmap, iniciales: &str, frente: [u8; 3]) {
+    let caracteres: Vec<char> = iniciales.chars().flat_map(char::to_uppercase).take(3).collect();
+    let ancho = caracteres.len() as f32 * 4.0 - 1.0;
+    let inicio = (LADO as f32 - ancho) / 2.0;
+    let mut pintura = tiny_skia::Paint { anti_alias: false, ..Default::default() };
+    pintura.set_color_rgba8(frente[0], frente[1], frente[2], 255);
+    for (indice, caracter) in caracteres.into_iter().enumerate() {
+        for (fila, bits) in patron(caracter).into_iter().enumerate() {
+            for columna in 0..3 {
+                if bits & (1 << (2 - columna)) != 0 {
+                    if let Some(rectangulo) = tiny_skia::Rect::from_xywh(inicio + indice as f32 * 4.0 + columna as f32, 1.0 + fila as f32, 1.0, 1.0) {
+                        pixmap.fill_rect(rectangulo, &pintura, tiny_skia::Transform::identity(), None);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn dibujar_numero(pixmap: &mut tiny_skia::Pixmap, valor: Option<f64>, usado: Option<f64>, frente: [u8; 3], compacto: bool) {
     let color = if usado.is_some_and(|v| v >= 80.0) { tono(usado) } else { frente };
     let mut pintura = tiny_skia::Paint { anti_alias: true, ..Default::default() };
     pintura.set_color_rgba8(color[0], color[1], color[2], 255);
     let Some(valor) = valor.filter(|v| v.is_finite()) else {
-        segmento(pixmap, &pintura, 3.5, (9.0, 16.0), (23.0, 16.0));
+        let y = if compacto { 19.0 } else { 16.0 };
+        segmento(pixmap, &pintura, 3.5, (9.0, y), (23.0, y));
         return;
     };
     let texto = valor.clamp(0.0, 100.0).round().to_string();
@@ -88,8 +126,8 @@ fn dibujar_numero(pixmap: &mut tiny_skia::Pixmap, valor: Option<f64>, usado: Opt
         let x = inicio + i as f32 * (ancho + espacio);
         let izquierda = x + trazo * 0.5;
         let derecha = if caracter == '1' { x + ancho / 2.0 } else { x + ancho - trazo * 0.5 };
-        let arriba = 4.0;
-        let medio = 16.0;
+        let arriba = if compacto { 10.0 } else { 4.0 };
+        let medio = if compacto { 19.0 } else { 16.0 };
         let abajo = 28.0;
         let lineas = [
             ((izquierda, arriba), (derecha, arriba)),
@@ -143,13 +181,24 @@ fn dibujar_circulo(pixmap: &mut tiny_skia::Pixmap, servicio: &str, valor: Option
     }
 }
 
-pub fn dibujar(servicio: &str, valor: Option<f64>, usado: Option<f64>, claro: bool, circulo: bool) -> Image<'static> {
+pub fn dibujar(
+    servicio: &str,
+    valor: Option<f64>,
+    usado: Option<f64>,
+    iniciales: Option<&str>,
+    multiple: bool,
+    claro: bool,
+    circulo: bool,
+) -> Image<'static> {
     let mut pixmap = tiny_skia::Pixmap::new(LADO, LADO).expect("tamaño válido");
     let frente = if claro { [32, 32, 32] } else { [240, 240, 240] };
     if circulo || servicio == "LUSE" {
         dibujar_circulo(&mut pixmap, servicio, valor, usado, frente);
     } else {
-        dibujar_numero(&mut pixmap, valor, usado, frente);
+        if multiple {
+            dibujar_iniciales(&mut pixmap, iniciales.unwrap_or_default(), frente);
+        }
+        dibujar_numero(&mut pixmap, valor, usado, frente, multiple);
     }
     let rgba = pixmap
         .pixels()

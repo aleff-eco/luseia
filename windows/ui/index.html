@@ -22,6 +22,7 @@
       </button>
     </header>
 
+    <p id="error-sesion" class="nota error" role="alert" hidden></p>
     <section id="principal" class="pagina">
       <p id="vacio" class="nota" hidden>Inicia sesión en Claude Code o Codex para ver tu uso</p>
       <div id="servicios"></div>
@@ -68,8 +69,15 @@
       </div>
 
       <div class="panel-ajustes" id="panel-general" role="tabpanel" aria-labelledby="pestana-general">
-        <h2 data-t="servicios">Servicios</h2>
+        <h2 data-t="servicios">Cuentas</h2>
         <div class="filas" id="servicios-config"></div>
+        <div class="fila agregar-cuenta">
+          <span data-t="anadirCuenta">Añadir cuenta</span>
+          <div class="cuenta-acciones">
+            <button class="chip" id="agregar-claude">+ Claude</button>
+            <button class="chip" id="agregar-codex">+ Codex</button>
+          </div>
+        </div>
 
         <h2 data-t="apariencia">Apariencia</h2>
         <div class="ajuste">

@@ -19,6 +19,7 @@ PlasmoidItem {
     property var cuentas: ({})
     property var avisos: ({})
     property string prueba: ""
+    property string errorSesion: ""
     readonly property var sinSesion: Object.keys(cuentas).filter(n => cuentas[n].activa !== false && !cuentas[n].sesion && servicios.indexOf(n) < 0)
     readonly property var instalar: ({ Claude: "https://docs.anthropic.com/en/docs/claude-code/setup", Codex: "https://github.com/openai/codex" })
     readonly property var servicios: Object.keys(datos)
@@ -121,7 +122,7 @@ PlasmoidItem {
     switchWidth: Kirigami.Units.gridUnit * 12
     switchHeight: Kirigami.Units.gridUnit * 12
     toolTipMainText: "LUSE" + (root.closeGo ? " · Close & Go" : "")
-    toolTipSubText: servicios.map(n => n + "  " + pct((datos[n] || {}).sesion) + (libre ? t(" libre", " left") : t(" usado", " used"))).join("\n")
+    toolTipSubText: servicios.map(n => ((datos[n] || {}).etiqueta || n) + "  " + pct((datos[n] || {}).sesion) + (libre ? t(" libre", " left") : t(" usado", " used"))).join("\n")
 
     P5Support.DataSource {
         id: exe
@@ -139,11 +140,23 @@ PlasmoidItem {
                 limpiarPrueba.restart()
             } else if (source.indexOf("--avisos") >= 0) {
                 try { root.avisos = JSON.parse(data["stdout"]) } catch (e) {}
-            } else if (source.indexOf("--servicios") >= 0) {
-                try { root.cuentas = JSON.parse(data["stdout"]) } catch (e) {}
+            } else if (source.indexOf("-cuenta") >= 0) {
+                try {
+                    const r = JSON.parse(data["stdout"])
+                    if (r.ok === false && r.mensaje) { root.errorSesion = r.mensaje; limpiarError.restart() }
+                    if (r.ok === undefined) root.cuentas = r
+                    else if (r.cuentas) root.cuentas = r.cuentas
+                } catch (e) {}
+                if (source.indexOf("--agregar-cuenta") >= 0) revisarCuentas.restart()
+                root.ai("--cuentas")
                 root.actualizar(true)
                 root.ai("--renovar-estado")
             } else if (source.indexOf("--iniciar-sesion") >= 0) {
+                try {
+                    const r = JSON.parse(data["stdout"])
+                    root.errorSesion = r.ok ? "" : (r.mensaje || "")
+                    if (!r.ok) limpiarError.restart()
+                } catch (e) {}
                 revisarCuentas.restart()
             } else if (source.indexOf("--restablecer") >= 0) {
                 try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
@@ -169,6 +182,11 @@ PlasmoidItem {
     Timer {
         interval: 30000; running: true; repeat: true
         onTriggered: root.ahora = Date.now() / 1000
+    }
+    Timer {
+        id: limpiarError
+        interval: 12000
+        onTriggered: root.errorSesion = ""
     }
     Timer {
         id: limpiarPrueba
@@ -260,6 +278,7 @@ PlasmoidItem {
         required property string servicio
         property int tam: Kirigami.Units.iconSizes.small
         readonly property var d: root.datos[servicio] || {}
+        readonly property string tipo: d.servicio || (root.cuentas[servicio] || {}).servicio || servicio
         implicitWidth: tam
         implicitHeight: tam
         opacity: d.viejo ? 0.5 : 1
@@ -268,14 +287,14 @@ PlasmoidItem {
         Anillo {
             anchors.fill: parent
             visible: root.circulo
-            servicio: ind.servicio
+            servicio: ind.tipo
             valor: root.valor(ind.d.sesion) || 0
             tono: root.tono(ind.d.sesion)
         }
         Logo {
             anchors.fill: parent
             visible: !root.circulo
-            servicio: ind.servicio
+            servicio: ind.tipo
         }
     }
 
@@ -373,6 +392,13 @@ PlasmoidItem {
                     Indicador {
                         servicio: item.modelData
                         tam: root.circulo ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                    }
+                    PlasmaComponents.Label {
+                        visible: (root.datos[item.modelData] || {}).multiple === true
+                        text: (root.datos[item.modelData] || {}).iniciales || ""
+                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                        font.weight: Font.DemiBold
+                        opacity: 0.8
                     }
                     PlasmaComponents.Label {
                         visible: !root.circulo
@@ -533,6 +559,14 @@ PlasmoidItem {
                 spacing: Kirigami.Units.largeSpacing * 2
 
                 PlasmaComponents.Label {
+                    visible: root.errorSesion !== ""
+                    text: root.errorSesion
+                    textFormat: Text.PlainText
+                    color: Kirigami.Theme.negativeTextColor
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+                PlasmaComponents.Label {
                     visible: root.servicios.length === 0 && root.sinSesion.length === 0
                     text: root.t("Inicia sesión en Claude Code o Codex para ver tu uso", "Sign in to Claude Code or Codex to see your usage")
                     wrapMode: Text.WordWrap
@@ -560,7 +594,7 @@ PlasmoidItem {
                                 spacing: 0
                                 Layout.fillWidth: true
                                 PlasmaComponents.Label {
-                                    text: tarjeta.modelData
+                                    text: tarjeta.d.etiqueta || tarjeta.modelData
                                     font.weight: Font.DemiBold
                                 }
                                 PlasmaComponents.Label {
@@ -571,9 +605,10 @@ PlasmoidItem {
                             }
                             Item { Layout.fillWidth: true }
                             PlasmaComponents.Button {
+                                readonly property bool cli: (root.cuentas[tarjeta.modelData] || {}).cli !== false
                                 visible: root.vencida(tarjeta.d)
-                                text: root.t("Iniciar sesión", "Sign in")
-                                onClicked: root.ai("--iniciar-sesion " + tarjeta.modelData)
+                                text: cli ? root.t("Iniciar sesión", "Sign in") : root.t("Instalar", "Install")
+                                onClicked: cli ? root.ai("--iniciar-sesion " + tarjeta.modelData) : Qt.openUrlExternally(root.instalar[tarjeta.d.servicio])
                             }
                             PlasmaComponents.Label {
                                 text: root.pct(tarjeta.d.sesion)
@@ -621,11 +656,12 @@ PlasmoidItem {
                     RowLayout {
                         id: acceso
                         required property string modelData
-                        readonly property bool cli: (root.cuentas[modelData] || {}).cli === true
+                        readonly property var c: root.cuentas[modelData] || {}
+                        readonly property bool cli: c.cli === true
                         Layout.fillWidth: true
                         spacing: Kirigami.Units.largeSpacing
                         Logo {
-                            servicio: acceso.modelData
+                            servicio: acceso.c.servicio || acceso.modelData
                             opacity: 0.5
                             Layout.preferredWidth: Kirigami.Units.iconSizes.medium
                             Layout.preferredHeight: Kirigami.Units.iconSizes.medium
@@ -634,7 +670,7 @@ PlasmoidItem {
                             spacing: 0
                             Layout.fillWidth: true
                             PlasmaComponents.Label {
-                                text: acceso.modelData
+                                text: acceso.c.etiqueta || acceso.modelData
                                 font.weight: Font.DemiBold
                             }
                             PlasmaComponents.Label {
@@ -646,7 +682,20 @@ PlasmoidItem {
                         PlasmaComponents.Button {
                             text: acceso.cli ? root.t("Iniciar sesión", "Sign in") : root.t("Instalar", "Install")
                             icon.name: acceso.cli ? "go-next-symbolic" : "download-symbolic"
-                            onClicked: acceso.cli ? root.ai("--iniciar-sesion " + acceso.modelData) : Qt.openUrlExternally(root.instalar[acceso.modelData])
+                            onClicked: acceso.cli ? root.ai("--iniciar-sesion " + acceso.modelData) : Qt.openUrlExternally(root.instalar[acceso.c.servicio])
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: Object.keys(root.cuentas).length === 0
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label { text: root.t("Añadir cuenta", "Add account"); Layout.fillWidth: true }
+                    Repeater {
+                        model: ["Claude", "Codex"]
+                        PlasmaComponents.Button {
+                            required property string modelData
+                            text: "+ " + modelData
+                            onClicked: root.ai("--agregar-cuenta " + modelData)
                         }
                     }
                 }
@@ -721,22 +770,78 @@ PlasmoidItem {
                     visible: root.pestana === 0
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.largeSpacing
-                    Seccion { text: root.t("Servicios", "Services") }
+                    Seccion { text: root.t("Cuentas", "Accounts") }
+                    PlasmaComponents.Label {
+                        visible: root.errorSesion !== ""
+                        text: root.errorSesion
+                        textFormat: Text.PlainText
+                        color: Kirigami.Theme.negativeTextColor
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
                     Repeater {
                         model: Object.keys(root.cuentas)
-                        Fila {
+                        ColumnLayout {
+                            id: filaCuenta
                             required property string modelData
                             readonly property var c: root.cuentas[modelData] || {}
-                            fuente: root.iconos + modelData.toLowerCase() + "-symbolic.svg"
-                            titulo: modelData
-                            subtitulo: c.sesion ? root.t("Sesión iniciada", "Signed in")
-                                : c.cli ? root.t("Sin sesión", "Signed out") : root.t("No instalado", "Not installed")
-                            activo: c.activa !== false
-                            bloqueado: activo && Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length < 2
-                            onCambiado: valor => {
-                                const cambios = {}
-                                cambios[modelData] = valor
-                                root.ai("--servicios " + root.json(cambios))
+                            readonly property bool principal: Object.keys(root.cuentas).some(n => root.cuentas[n].servicio === c.servicio && root.cuentas[n].predeterminada)
+                            property bool confirmar: false
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Fila {
+                                fuente: root.iconos + (filaCuenta.c.servicio || "claude").toLowerCase() + "-symbolic.svg"
+                                titulo: filaCuenta.c.servicio + "  " + (filaCuenta.c.iniciales || "")
+                                subtitulo: !filaCuenta.c.sesion ? root.t("Sin sesión", "Signed out")
+                                    : (filaCuenta.c.nombre || "") + (filaCuenta.c.plan ? " · " + filaCuenta.c.plan : "")
+                                activo: filaCuenta.c.activa !== false
+                                bloqueado: activo && Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length < 2
+                                onCambiado: valor => {
+                                    const cambios = {}
+                                    cambios[filaCuenta.modelData] = valor
+                                    root.ai("--activar-cuentas " + root.json(cambios))
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Item { Layout.fillWidth: true }
+                                PlasmaComponents.ToolButton {
+                                    visible: !filaCuenta.c.sesion
+                                    text: root.t("Iniciar sesión", "Sign in")
+                                    onClicked: root.ai("--iniciar-sesion " + filaCuenta.modelData)
+                                }
+                                PlasmaComponents.ToolButton {
+                                    visible: filaCuenta.c.sesion === true && !filaCuenta.c.predeterminada && filaCuenta.principal
+                                    text: root.t("Usar", "Use")
+                                    PlasmaComponents.ToolTip { text: root.t("Hacerla la cuenta de la terminal", "Make it the terminal account") }
+                                    onClicked: root.ai("--usar-cuenta " + filaCuenta.modelData)
+                                }
+                                PlasmaComponents.ToolButton {
+                                    text: filaCuenta.confirmar ? root.t("Confirmar", "Confirm") : root.t("Eliminar", "Remove")
+                                    icon.name: filaCuenta.confirmar ? "dialog-warning-symbolic" : "list-remove-symbolic"
+                                    onClicked: {
+                                        if (filaCuenta.confirmar) root.ai("--eliminar-cuenta " + filaCuenta.modelData)
+                                        else cancelarEliminar.restart()
+                                        filaCuenta.confirmar = !filaCuenta.confirmar
+                                    }
+                                    Timer {
+                                        id: cancelarEliminar
+                                        interval: 5000
+                                        onTriggered: filaCuenta.confirmar = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: root.t("Añadir cuenta", "Add account"); Layout.fillWidth: true }
+                        Repeater {
+                            model: ["Claude", "Codex"]
+                            PlasmaComponents.Button {
+                                required property string modelData
+                                text: "+ " + modelData
+                                onClicked: root.ai("--agregar-cuenta " + modelData)
                             }
                         }
                     }
@@ -845,7 +950,7 @@ PlasmoidItem {
                             model: root.renovar.disponibles || []
                             PlasmaComponents.CheckBox {
                                 required property string modelData
-                                text: modelData
+                                text: (root.renovar.etiquetas || {})[modelData] || modelData
                                 checked: (root.renovar.cuentas || {})[modelData] === true
                                 onToggled: {
                                     const cuentas = Object.assign({}, root.renovar.cuentas)

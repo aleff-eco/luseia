@@ -1,4 +1,4 @@
-use crate::{renovar, rutas, uso};
+use crate::{cuentas, renovar, rutas, uso};
 use chrono::{Datelike, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -330,6 +330,7 @@ fn inicio_actual(cfg: &renovar::Config, ahora: f64) -> f64 {
 
 pub fn resultado_fresh(nombre: &str, res: &crate::ping::Resultado, cfg: &renovar::Config, ahora: f64, fallos_antes: u32) {
     let es = es_espanol();
+    let titulo = cuentas::titulo(nombre);
     if res.ok {
         let _candado = rutas::candado("avisos.lock");
         let mut estado: Estado = rutas::leer_como(&rutas::avisos_estado());
@@ -348,15 +349,15 @@ pub fn resultado_fresh(nombre: &str, res: &crate::ping::Resultado, cfg: &renovar
             mensaje.push_str(if es { "\nHoy: " } else { "\nToday: " });
             mensaje.push_str(&horas(cfg));
         }
-        despachar("fresh", Aviso { titulo: format!("Fresh Start · {nombre}"), mensaje, prioridad: 3, tag: "fire" }, false);
+        despachar("fresh", Aviso { titulo: format!("Fresh Start · {titulo}"), mensaje, prioridad: 3, tag: "fire" }, false);
     } else if fallos_antes == 0 {
         let inicio = inicio_actual(cfg, ahora);
         despachar(
             "fallo",
             Aviso::segun(
                 es,
-                (format!("Fresh Start falló · {nombre}"), format!("No se pudo iniciar tu ventana de las {}. LUSE lo reintentará.", reloj(inicio))),
-                (format!("Fresh Start failed · {nombre}"), format!("Couldn't start your {} window. LUSE will retry.", reloj(inicio))),
+                (format!("Fresh Start falló · {titulo}"), format!("No se pudo iniciar tu ventana de las {}. LUSE lo reintentará.", reloj(inicio))),
+                (format!("Fresh Start failed · {titulo}"), format!("Couldn't start your {} window. LUSE will retry.", reloj(inicio))),
                 4, "warning",
             ),
             false,
@@ -410,6 +411,7 @@ fn decidir_uso(
     let iniciado = estado.iniciado;
     let mut avisos = Vec::new();
     for (nombre, d) in datos {
+        let titulo = cuentas::titulo(nombre);
         let actual = nivel(d.sesion, &cfg.umbrales);
         if cruzar(&mut estado.uso, nombre, d.reinicio, actual, iniciado) && cfg.eventos.uso {
             let limite = actual == 100;
@@ -418,11 +420,11 @@ fn decidir_uso(
                 Aviso::segun(
                     espanol,
                     (
-                        if limite { format!("{nombre} llegó al límite") } else { format!("{nombre} al {actual} %") },
+                        if limite { format!("{titulo} llegó al límite") } else { format!("{titulo} al {actual} %") },
                         format!("Sesión al {actual} %. Se reinicia a las {}.", reloj(d.reinicio.unwrap_or(0.0))),
                     ),
                     (
-                        if limite { format!("{nombre} hit its limit") } else { format!("{nombre} at {actual}%") },
+                        if limite { format!("{titulo} hit its limit") } else { format!("{titulo} at {actual}%") },
                         format!("Session at {actual}%. Resets at {}.", reloj(d.reinicio.unwrap_or(0.0))),
                     ),
                     if limite { 5 } else if actual == 95 { 4 } else { 3 },
@@ -437,8 +439,8 @@ fn decidir_uso(
                 "uso",
                 Aviso::segun(
                     espanol,
-                    (format!("{nombre}: semana al {semanal} %"), format!("Se reinicia el {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), true))),
-                    (format!("{nombre}: week at {semanal}%"), format!("Resets {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), false))),
+                    (format!("{titulo}: semana al {semanal} %"), format!("Se reinicia el {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), true))),
+                    (format!("{titulo}: week at {semanal}%"), format!("Resets {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), false))),
                     4, "calendar",
                 ),
             ));
@@ -448,7 +450,7 @@ fn decidir_uso(
         match estado.sesion.insert(nombre.clone(), vencida) {
             Some(false) if vencida && cfg.eventos.sesion => avisos.push((
                 "sesion",
-                Aviso::segun(espanol, (format!("Sesión vencida · {nombre}"), "Inicia sesión de nuevo para ver tu uso y seguir con Fresh Start."), (format!("Session expired · {nombre}"), "Sign in again to see your usage and keep Fresh Start working."), 4, "key"),
+                Aviso::segun(espanol, (format!("Sesión vencida · {titulo}"), "Inicia sesión de nuevo para ver tu uso y seguir con Fresh Start."), (format!("Session expired · {titulo}"), "Sign in again to see your usage and keep Fresh Start working."), 4, "key"),
             )),
             _ => {}
         }
@@ -460,7 +462,7 @@ fn decidir_uso(
                 if cfg.eventos.listo && !fresh_iniciara(nombre, reinicio, fresh) {
                     avisos.push((
                         "listo",
-                        Aviso::segun(espanol, (format!("Tu refresco está listo · {nombre}"), "Tu ventana de 5 horas se reinició: vuelves a tener el 100 %."), (format!("Your refresh is ready · {nombre}"), "Your 5-hour window reset: you're back to 100%."), 3, "sparkles"),
+                        Aviso::segun(espanol, (format!("Tu refresco está listo · {titulo}"), "Tu ventana de 5 horas se reinició: vuelves a tener el 100 %."), (format!("Your refresh is ready · {titulo}"), "Your 5-hour window reset: you're back to 100%."), 3, "sparkles"),
                     ));
                 }
             }

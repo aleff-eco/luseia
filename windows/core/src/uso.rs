@@ -1,4 +1,4 @@
-use crate::{avisos, rutas};
+use crate::{avisos, cuentas, rutas};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +29,14 @@ pub struct Datos {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fuente: Option<String>,
     pub viejo: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub servicio: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub nombre: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub iniciales: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -40,33 +48,28 @@ pub enum Fallo {
     Otro,
 }
 
-pub fn activa(nombre: &str) -> bool {
-    rutas::leer(&rutas::servicios())
-        .and_then(|v| v.get(nombre).and_then(Value::as_bool))
-        .unwrap_or(true)
+pub fn activa(id: &str) -> bool {
+    cuentas::buscar(id).is_some_and(|cuenta| cuenta.activa)
 }
 
-fn token(nombre: &str) -> Option<Value> {
-    let (ruta, claves): (_, &[&str]) = match nombre {
-        "Claude" => (rutas::claude_auth(), &["claudeAiOauth"]),
-        _ => (rutas::codex_auth(), &["tokens"]),
+fn token(cuenta: &cuentas::Cuenta) -> Option<Value> {
+    let claves: &[&str] = match cuenta.servicio.as_str() {
+        "Claude" => &["claudeAiOauth"],
+        _ => &["tokens"],
     };
-    let mut v = rutas::leer(&ruta)?;
+    let mut v = rutas::leer(&cuentas::credenciales(cuenta))?;
     for c in claves {
         v = v.get(c)?.clone();
     }
     Some(v)
 }
 
-pub fn sesion_iniciada(nombre: &str) -> bool {
-    let clave = if nombre == "Claude" { "accessToken" } else { "access_token" };
-    token(nombre)
+pub fn sesion_iniciada(id: &str) -> bool {
+    let Some(cuenta) = cuentas::buscar(id) else { return false };
+    let clave = if cuenta.servicio == "Claude" { "accessToken" } else { "access_token" };
+    token(&cuenta)
         .and_then(|t| t.get(clave).and_then(Value::as_str).map(|s| !s.is_empty()))
         .unwrap_or(false)
-}
-
-fn auth(nombre: &str) -> std::path::PathBuf {
-    if nombre == "Claude" { rutas::claude_auth() } else { rutas::codex_auth() }
 }
 
 pub fn iso(t: &str) -> Option<f64> {
@@ -101,8 +104,8 @@ fn get(url: &str, cabeceras: &[(&str, String)]) -> Result<Value, Fallo> {
     serde_json::from_str(&texto).map_err(|_| Fallo::Otro)
 }
 
-fn claude() -> Result<Datos, Fallo> {
-    let t = token("Claude").ok_or(Fallo::Otro)?;
+fn claude(cuenta: &cuentas::Cuenta) -> Result<Datos, Fallo> {
+    let t = token(cuenta).ok_or(Fallo::Otro)?;
     let acceso = t.get("accessToken").and_then(Value::as_str).ok_or(Fallo::Otro)?;
     let d = get(
         "https://api.anthropic.com/api/oauth/usage",
@@ -118,8 +121,8 @@ fn claude() -> Result<Datos, Fallo> {
     })
 }
 
-fn codex() -> Result<Datos, Fallo> {
-    let t = token("Codex").ok_or(Fallo::Otro)?;
+fn codex(cuenta: &cuentas::Cuenta) -> Result<Datos, Fallo> {
+    let t = token(cuenta).ok_or(Fallo::Otro)?;
     let acceso = t.get("access_token").and_then(Value::as_str).ok_or(Fallo::Otro)?;
     let mut cabeceras = vec![("Authorization", format!("Bearer {acceso}"))];
     if let Some(cuenta) = t.get("account_id").and_then(Value::as_str) {
@@ -166,35 +169,39 @@ pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
     let candado = if red { rutas::intentar_candado("uso.lock") } else { None };
     let red = red && candado.is_some();
     let prev: BTreeMap<String, Datos> = rutas::leer_como(&rutas::uso());
-    let local: Option<Datos> = rutas::leer(&rutas::local()).and_then(|v| serde_json::from_value(v).ok());
+    let local: BTreeMap<String, Datos> = rutas::leer(&rutas::local())
+        .and_then(|v| serde_json::from_value(v.clone()).ok().or_else(|| serde_json::from_value(v).ok().map(|d| BTreeMap::from([("Claude".into(), d)]))))
+        .unwrap_or_default();
     let ahora = rutas::ahora();
     let mut datos = BTreeMap::new();
-    for nombre in ["Claude", "Codex"] {
-        if !activa(nombre) {
+    let lista = cuentas::lista();
+    for cuenta in lista.iter().filter(|cuenta| cuenta.activa) {
+        let id = &cuenta.id;
+        if !activa(id) {
             continue;
         }
-        let local = local.as_ref().filter(|_| nombre == "Claude");
-        if !sesion_iniciada(nombre) && local.is_none() {
+        let local = local.get(id).filter(|_| cuenta.servicio == "Claude");
+        if !sesion_iniciada(id) && local.is_none() {
             continue;
         }
-        let anterior = prev.get(nombre).cloned().unwrap_or_default();
+        let anterior = prev.get(id).cloned().unwrap_or_default();
         if let Some(l) = local {
             let actualizado = l.actualizado.unwrap_or(0.0);
             if ahora - actualizado < LOCAL_VIGENTE && actualizado >= anterior.actualizado.unwrap_or(0.0) {
-                datos.insert(nombre.to_string(), Datos { fuente: Some("claude-code".into()), ..l.clone() });
+                datos.insert(id.clone(), Datos { fuente: Some("claude-code".into()), ..l.clone() });
                 continue;
             }
         }
         let reautenticado = matches!(anterior.codigo, Some(401 | 403))
-            && rutas::modificado(&auth(nombre)) > anterior.fallo.unwrap_or(0.0);
+            && rutas::modificado(&cuentas::credenciales(cuenta)) > anterior.fallo.unwrap_or(0.0);
         let esperando = anterior.reintentar.unwrap_or(0.0) > ahora && !reautenticado;
         let ultimo = anterior.actualizado.unwrap_or(0.0).max(anterior.fallo.unwrap_or(0.0));
         let reciente = ahora - ultimo < if forzar { INTERVALO_FORZADO } else { INTERVALO };
         if !red || esperando || (reciente && !reautenticado) {
-            datos.insert(nombre.to_string(), anterior);
+            datos.insert(id.clone(), anterior);
             continue;
         }
-        let resultado = if nombre == "Claude" { claude() } else { codex() };
+        let resultado = if cuenta.servicio == "Claude" { claude(cuenta) } else { codex(cuenta) };
         let nuevo = match resultado {
             Ok(d) => Datos { actualizado: Some(ahora), ..d },
             Err(fallo) => Datos {
@@ -208,28 +215,54 @@ pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
                 ..anterior
             },
         };
-        datos.insert(nombre.to_string(), nuevo);
+        datos.insert(id.clone(), nuevo);
     }
     if red {
         let _ = rutas::guardar(&rutas::uso(), &datos);
         avisos::evaluar_uso(&datos, ahora);
     }
+    let detalles: BTreeMap<_, _> = cuentas::detalles().into_iter().collect();
+    let multiples: BTreeMap<String, usize> = lista.iter().filter(|cuenta| cuenta.activa).fold(BTreeMap::new(), |mut total, cuenta| {
+        *total.entry(cuenta.servicio.clone()).or_default() += 1;
+        total
+    });
     datos
         .into_iter()
-        .map(|(n, d)| {
+        .map(|(id, d)| {
             let viejo = ahora - d.actualizado.unwrap_or(0.0) > VIEJO;
-            (n, Datos { viejo, ..vencidas(d, ahora) })
+            let detalle = detalles.get(&id);
+            let servicio = detalle.map(|d| d.servicio.clone()).unwrap_or_default();
+            (
+                id,
+                Datos {
+                    viejo,
+                    nombre: detalle.map(|d| d.nombre.clone()).unwrap_or_default(),
+                    iniciales: detalle.map(|d| d.iniciales.clone()).unwrap_or_default(),
+                    multiple: multiples.get(&servicio).copied().unwrap_or_default() > 1,
+                    servicio,
+                    ..vencidas(d, ahora)
+                },
+            )
         })
         .collect()
 }
 
 pub fn recibir(rl: &Value, visto: Option<f64>) {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| cuentas::dir_predeterminada("Claude"));
+    let id = cuentas::id_para_dir("Claude", &dir).unwrap_or_else(|| "Claude".into());
+    recibir_para(&id, rl, visto);
+}
+
+pub fn recibir_para(id: &str, rl: &Value, visto: Option<f64>) {
     if rl.get("five_hour").is_none() && rl.get("seven_day").is_none() {
         return;
     }
     let visto = visto.unwrap_or_else(rutas::ahora).min(rutas::ahora());
     let _candado = rutas::candado("claude-code.lock");
-    let d: Datos = rutas::leer_como(&rutas::local());
+    let mut todos: BTreeMap<String, Datos> = rutas::leer(&rutas::local())
+        .and_then(|v| serde_json::from_value(v.clone()).ok().or_else(|| serde_json::from_value(v).ok().map(|d| BTreeMap::from([("Claude".into(), d)]))))
+        .unwrap_or_default();
+    let d = todos.get(id).cloned().unwrap_or_default();
     let mut nuevo = d.clone();
     for (clave, ventana) in [("sesion", "five_hour"), ("semana", "seven_day")] {
         let Some(w) = rl.get(ventana) else { continue };
@@ -249,6 +282,7 @@ pub fn recibir(rl: &Value, visto: Option<f64>) {
         nuevo.actualizado = Some(visto.max(d.actualizado.unwrap_or(0.0)));
     }
     if nuevo != d {
-        let _ = rutas::guardar(&rutas::local(), &nuevo);
+        todos.insert(id.to_string(), nuevo);
+        let _ = rutas::guardar(&rutas::local(), &todos);
     }
 }

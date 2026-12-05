@@ -29,7 +29,7 @@
 - **Recursos**: CPU, RAM y GPU del sistema y de LUSE; cada métrica se activa o desactiva por separado.
 - **Configuración en el propio panel** con el botón de engranaje, ordenada en tres pestañas (General, Fresh Start y Avisos), y un botón **Restablecer** por si algo falla.
 - **Avisos al celular** con la app gratuita [ntfy](https://ntfy.sh): Fresh Start, uso al 80/95/100 %, refresco listo y sesión vencida.
-- **Servicios a tu medida**: activa o desactiva Claude o Codex; el desactivado desaparece del panel, no se consulta y no recibe Fresh Start.
+- **Varias cuentas**: usa una sola cuenta o varias de Claude y de Codex, cada una con sus iniciales junto al icono. Añade, cambia la cuenta de la terminal o cierra sesión con un clic.
 - **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión o se venció, el panel lo indica y muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
 - Dos diseños (número o círculo con el logo, también en la bandeja de Windows) y porcentaje usado o libre.
 - Ligero: sin dependencias externas de Python, con caché y respeto de los límites de consulta.
@@ -73,6 +73,21 @@ En un servidor sin escritorio, el mismo instalador detecta que no hay entorno gr
 
 - Instala `ai-uso`, `close-go` y la statusline de Claude Code.
 - Activa `loginctl enable-linger` para que el Fresh Start siga funcionando aunque cierres la sesión SSH.
+
+Inicia sesión en Claude Code y Codex desde la propia terminal del servidor, aunque no tenga navegador:
+
+```console
+$ ai-uso login
+Iniciando sesión en Claude…
+Iniciando sesión en Codex…
+```
+
+- **Claude** muestra un enlace: ábrelo en tu celular o laptop, autoriza y pega el código que te da.
+- **Codex** usa el inicio con código de dispositivo (`codex login --device-auth`): abre el enlace en otro equipo y escribe el código que aparece en la terminal.
+- `ai-uso login codex` inicia solo uno. Si la CLI no está instalada, te dice cómo instalarla.
+- Debajo del enlace aparece un **QR**: escanéalo con el celular y entra desde ahí. Con Codex el servidor recibe la sesión solo; con Claude pegas el código que te da al final.
+
+La ventana de 5 horas es de la cuenta, no del equipo: si el servidor la inicia a las 6:00, te sirve igual en tu laptop. Deja el Fresh Start activo solo en el servidor.
 
 Después, todo se maneja desde la terminal:
 
@@ -164,6 +179,23 @@ En la misma pestaña eliges los umbrales de uso y de qué eventos quieres entera
 - Quien conozca el tema puede leer los avisos, por eso es largo y aleatorio. Si prefieres tu propio servidor: `ai-uso avisos --servidor https://tu-ntfy --token TU_TOKEN`.
 - El aviso de «refresco listo» usa un timer de systemd a la hora exacta del reinicio; sin systemd llega con la siguiente consulta.
 
+## Varias cuentas
+
+Puedes usar LUSE con una sola cuenta o con varias: por ejemplo, tres de Claude y ninguna de Codex. Cada cuenta vive en su propia carpeta (`~/.claude-2`, `~/.codex-2`…), como ya lo admiten las CLI oficiales con `CLAUDE_CONFIG_DIR` y `CODEX_HOME`.
+
+- **Iniciales automáticas**: salen del nombre de la cuenta (Aleff Espinosa → AE) o del correo, y aparecen junto al icono cuando tienes más de una del mismo servicio.
+- **Añadir**: en **Configuración › General › Añadir cuenta** (o `ai-uso cuentas agregar claude`) se abre el inicio de sesión con su QR.
+- **Usar**: hace que `claude` o `codex` en tu terminal usen esa cuenta. Cierra Claude Code o Codex antes de cambiar.
+- **Eliminar**: cierra la sesión con el logout oficial, borra la carpeta que creó LUSE y la quita del panel, del Fresh Start y de los avisos.
+- **Fresh Start y avisos** funcionan por cuenta: eliges cuáles se inician y los avisos dicen de cuál hablan («Claude · AE al 90 %»).
+
+```console
+$ ai-uso cuentas
+Claude       AE   Aleff Espinosa · Max  (principal)
+Claude-2     MR   Mario Ruiz · Pro
+Claude-3     AT   Ana Torres · Max
+```
+
 ## Recursos
 
 La parte inferior del panel muestra una tabla con CPU, RAM y GPU del sistema y de LUSE. Solo se mide con el panel abierto, cada 2 segundos; cerrado no consume nada.
@@ -200,7 +232,9 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `ai-uso fresh-start` | Estado del Fresh Start: cuentas, horario, ventanas, próximo inicio y último ping |
 | `ai-uso fresh-start on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el Fresh Start; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
 | `ai-uso --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
-| `ai-uso servicios [claude\|codex on\|off]` | Muestra o cambia qué servicios usa LUSE (al menos uno queda activo) |
+| `ai-uso login [claude\|codex\|<cuenta>]` | Inicia sesión desde la terminal con QR, también por SSH y sin navegador |
+| `ai-uso cuentas` | Lista tus cuentas con sus iniciales y plan |
+| `ai-uso cuentas agregar\|usar\|eliminar\|on\|off …` | Añade una cuenta, la hace la de la terminal, cierra su sesión o la activa y desactiva |
 | `ai-uso avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
 | `ai-uso --recursos` | Consumo de LUSE en la última hora |
 | `ai-uso --restablecer` | Vuelve a los valores de fábrica |
@@ -231,11 +265,18 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al publicar una etiqueta `v*` crea el release con el instalador.
 
+## Novedades de la 1.2.1
+
+- **Varias cuentas** de Claude y de Codex, con iniciales automáticas junto al icono: añadir, cambiar la cuenta de la terminal y cerrar sesión con un clic.
+- `ai-uso login` inicia sesión desde la terminal con un **QR** para entrar desde el celular, también en servidores por SSH.
+- Si el botón **Iniciar sesión** no puede abrir la CLI, el panel lo explica (por ejemplo, «Codex no está instalado») y ofrece **Instalar**.
+- Windows busca Claude y Codex también en WinGet, Scoop y `Program Files\nodejs`.
+
 ## Novedades de la 1.2.0
 
 - **Avisos al celular** con ntfy: Fresh Start, umbrales de uso, refresco listo y sesión vencida.
 - Configuración ordenada en tres pestañas: General, Fresh Start y Avisos; cabe completa incluso en pantallas bajas.
-- Activa o desactiva Claude o Codex desde **Configuración › General** o con `ai-uso servicios`.
+- Activa o desactiva Claude o Codex desde **Configuración › General**.
 - Fresh Start elige por defecto las cuentas con sesión iniciada: solo Claude, solo Codex o ambas.
 - Nuevo icono de Fresh Start: un reloj coronado de flamas.
 - La bandeja de Windows estrena el diseño número, que ahora es el predeterminado.

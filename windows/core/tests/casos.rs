@@ -42,7 +42,8 @@ fn vista_coincide_con_python() {
 
 #[test]
 fn validar_rechaza_y_acepta() {
-    let base = Config::default();
+    let mut base = Config::default();
+    base.cuentas.insert("Codex".into(), false);
     let malo = validar(&json!({"desde": 20, "hasta": 8, "dias": [9], "activo": "si", "cuentas": {"Otro": true}}), &base);
     assert_eq!((malo.desde, malo.hasta, &malo.dias, malo.activo), (base.desde, base.hasta, &base.dias, base.activo));
     assert!(!malo.cuentas.contains_key("Otro"));

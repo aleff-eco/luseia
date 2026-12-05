@@ -26,14 +26,6 @@ pub fn claude_dir() -> PathBuf {
     entorno_o("CLAUDE_CONFIG_DIR", ".claude")
 }
 
-pub fn claude_auth() -> PathBuf {
-    claude_dir().join(".credentials.json")
-}
-
-pub fn codex_auth() -> PathBuf {
-    entorno_o("CODEX_HOME", ".codex").join("auth.json")
-}
-
 pub fn renovar() -> PathBuf {
     config().join("renovar.json")
 }
@@ -44,6 +36,10 @@ pub fn preferencias() -> PathBuf {
 
 pub fn servicios() -> PathBuf {
     config().join("servicios.json")
+}
+
+pub fn cuentas() -> PathBuf {
+    config().join("cuentas.json")
 }
 
 pub fn avisos() -> PathBuf {

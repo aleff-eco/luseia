@@ -1,0 +1,567 @@
+use crate::{ping, rutas};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::{Command, Stdio};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cuenta {
+    pub id: String,
+    pub servicio: String,
+    pub dir: PathBuf,
+    pub activa: bool,
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub creada: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Detalle {
+    pub servicio: String,
+    pub nombre: String,
+    pub iniciales: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    pub sesion: bool,
+    pub cli: bool,
+    pub activa: bool,
+    pub predeterminada: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ResultadoAgregar {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mensaje: Option<String>,
+}
+
+#[derive(Default)]
+struct Identidad {
+    nombre: String,
+    plan: Option<String>,
+    correo: bool,
+}
+
+fn es_falso(valor: &bool) -> bool {
+    !*valor
+}
+
+pub fn dir_predeterminada(servicio: &str) -> PathBuf {
+    match servicio {
+        "Claude" => std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| rutas::home().join(".claude")),
+        _ => std::env::var_os("CODEX_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| rutas::home().join(".codex")),
+    }
+}
+
+pub fn credenciales(cuenta: &Cuenta) -> PathBuf {
+    cuenta.dir.join(if cuenta.servicio == "Claude" { ".credentials.json" } else { "auth.json" })
+}
+
+fn tiene_sesion_en(servicio: &str, dir: &Path) -> bool {
+    let ruta = dir.join(if servicio == "Claude" { ".credentials.json" } else { "auth.json" });
+    let claves = if servicio == "Claude" { ["claudeAiOauth", "accessToken"] } else { ["tokens", "access_token"] };
+    rutas::leer(&ruta)
+        .and_then(|v| v.get(claves[0]).and_then(|v| v.get(claves[1])).and_then(Value::as_str).map(str::to_string))
+        .is_some_and(|token| !token.is_empty())
+}
+
+pub fn sesion_iniciada(cuenta: &Cuenta) -> bool {
+    tiene_sesion_en(&cuenta.servicio, &cuenta.dir)
+}
+
+fn candidata(servicio: &str, dir: PathBuf, numero: Option<u32>) -> Cuenta {
+    let id = numero.map_or_else(|| servicio.to_string(), |n| format!("{servicio}-{n}"));
+    Cuenta { id, servicio: servicio.to_string(), dir, activa: true, creada: false }
+}
+
+fn detectar(home: &Path, predeterminadas: &BTreeMap<String, PathBuf>, servicios: Option<&Value>) -> Vec<Cuenta> {
+    let mut cuentas = Vec::new();
+    for servicio in ["Claude", "Codex"] {
+        let dir = predeterminadas.get(servicio).cloned().unwrap_or_else(|| home.join(if servicio == "Claude" { ".claude" } else { ".codex" }));
+        if tiene_sesion_en(servicio, &dir) {
+            cuentas.push(candidata(servicio, dir, None));
+        }
+    }
+    let mut adicionales = Vec::new();
+    if let Ok(entradas) = fs::read_dir(home) {
+        for entrada in entradas.flatten() {
+            let nombre = entrada.file_name().to_string_lossy().into_owned();
+            for (servicio, prefijo) in [("Claude", ".claude-"), ("Codex", ".codex-")] {
+                let Some(numero) = nombre.strip_prefix(prefijo).and_then(|n| n.parse::<u32>().ok()).filter(|n| *n >= 2) else { continue };
+                let dir = entrada.path();
+                if predeterminadas.values().all(|predeterminada| *predeterminada != dir) && tiene_sesion_en(servicio, &dir) {
+                    adicionales.push((servicio.to_string(), numero, dir));
+                }
+            }
+        }
+    }
+    adicionales.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    cuentas.extend(adicionales.into_iter().map(|(servicio, numero, dir)| candidata(&servicio, dir, Some(numero))));
+    if let Some(servicios) = servicios {
+        for cuenta in &mut cuentas {
+            if servicios.get(&cuenta.servicio).and_then(Value::as_bool) == Some(false) {
+                cuenta.activa = false;
+            }
+        }
+    }
+    cuentas
+}
+
+fn cargar_sin_candado() -> Vec<Cuenta> {
+    let ruta = rutas::cuentas();
+    if ruta.exists() {
+        return rutas::leer_como(&ruta);
+    }
+    let predeterminadas = BTreeMap::from([
+        ("Claude".to_string(), dir_predeterminada("Claude")),
+        ("Codex".to_string(), dir_predeterminada("Codex")),
+    ]);
+    let servicios = rutas::leer(&rutas::servicios());
+    let cuentas = detectar(&rutas::home(), &predeterminadas, servicios.as_ref());
+    let _ = rutas::guardar(&ruta, &cuentas);
+    let _ = fs::remove_file(rutas::servicios());
+    cuentas
+}
+
+pub fn lista() -> Vec<Cuenta> {
+    let _candado = rutas::candado("cuentas.lock");
+    cargar_sin_candado()
+}
+
+pub fn buscar(id: &str) -> Option<Cuenta> {
+    lista().into_iter().find(|cuenta| cuenta.id == id)
+}
+
+pub fn predeterminada(cuenta: &Cuenta) -> bool {
+    cuenta.dir == dir_predeterminada(&cuenta.servicio)
+}
+
+fn identidad_claude(cuenta: &Cuenta) -> Identidad {
+    let ruta = if cuenta.dir == rutas::home().join(".claude") {
+        rutas::home().join(".claude.json")
+    } else {
+        cuenta.dir.join(".claude.json")
+    };
+    let Some(v) = rutas::leer(&ruta) else { return Identidad::default() };
+    let oauth = &v["oauthAccount"];
+    let nombre = ["displayName", "fullName", "emailAddress"]
+        .into_iter()
+        .find_map(|clave| oauth.get(clave).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+        .unwrap_or_default();
+    let correo = oauth.get("emailAddress").and_then(Value::as_str) == Some(nombre.as_str())
+        && !["displayName", "fullName"].into_iter().any(|clave| oauth.get(clave).and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
+    let plan = ["organizationRateLimitTier", "billingType"]
+        .into_iter()
+        .find_map(|clave| oauth.get(clave).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+    Identidad { nombre, plan, correo }
+}
+
+fn identidad_codex(cuenta: &Cuenta) -> Identidad {
+    let Some(token) = rutas::leer(&cuenta.dir.join("auth.json"))
+        .and_then(|v| v.get("tokens").and_then(|v| v.get("id_token")).and_then(Value::as_str).map(str::to_string))
+    else {
+        return Identidad::default();
+    };
+    let Some(payload) = token.split('.').nth(1) else { return Identidad::default() };
+    let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload) else { return Identidad::default() };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { return Identidad::default() };
+    let nombre_real = v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let correo = v.get("email").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let nombre = nombre_real.or(correo).unwrap_or_default().to_string();
+    let plan = v
+        .get("https://api.openai.com/auth")
+        .and_then(|v| v.get("chatgpt_plan_type"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Identidad { nombre, plan, correo: nombre_real.is_none() && correo.is_some() }
+}
+
+fn numero(cuenta: &Cuenta) -> u32 {
+    cuenta.id.rsplit_once('-').and_then(|(_, n)| n.parse().ok()).unwrap_or(1)
+}
+
+fn iniciales(identidad: &Identidad, numero: u32) -> String {
+    if identidad.nombre.is_empty() {
+        return numero.to_string();
+    }
+    let caracteres: Vec<char> = if identidad.correo || identidad.nombre.contains('@') {
+        identidad.nombre.split('@').next().unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).take(2).collect()
+    } else {
+        let palabras: Vec<&str> = identidad.nombre.split_whitespace().collect();
+        if palabras.len() == 1 {
+            palabras[0].chars().filter(|c| c.is_alphanumeric()).take(2).collect()
+        } else {
+            palabras.iter().take(2).filter_map(|palabra| palabra.chars().find(|c| c.is_alphanumeric())).collect()
+        }
+    };
+    let texto = caracteres.into_iter().flat_map(char::to_uppercase).collect::<String>();
+    if texto.is_empty() { numero.to_string() } else { texto }
+}
+
+fn iniciales_unicas(cuentas: &[Cuenta], identidades: &[Identidad]) -> Vec<String> {
+    let mut vistos: HashMap<(String, String), usize> = HashMap::new();
+    cuentas
+        .iter()
+        .zip(identidades)
+        .map(|(cuenta, identidad)| {
+            let base = iniciales(identidad, numero(cuenta));
+            let clave = (cuenta.servicio.clone(), base.clone());
+            let repetida = vistos.contains_key(&clave);
+            *vistos.entry(clave).or_default() += 1;
+            if repetida { format!("{base}{}", numero(cuenta)) } else { base }
+        })
+        .collect()
+}
+
+pub fn detalles() -> Vec<(String, Detalle)> {
+    let cuentas = lista();
+    let cfg = crate::renovar::config();
+    let identidades: Vec<Identidad> = cuentas
+        .iter()
+        .map(|cuenta| if cuenta.servicio == "Claude" { identidad_claude(cuenta) } else { identidad_codex(cuenta) })
+        .collect();
+    let iniciales = iniciales_unicas(&cuentas, &identidades);
+    let mut vistas = Vec::new();
+    for ((cuenta, identidad), iniciales) in cuentas.iter().zip(identidades).zip(iniciales) {
+        vistas.push((
+            cuenta.id.clone(),
+            Detalle {
+                servicio: cuenta.servicio.clone(),
+                nombre: identidad.nombre,
+                iniciales,
+                plan: identidad.plan,
+                sesion: sesion_iniciada(cuenta),
+                cli: ping::binario(&cuenta.servicio, &cfg).is_some(),
+                activa: cuenta.activa,
+                predeterminada: predeterminada(cuenta),
+            },
+        ));
+    }
+    vistas
+}
+
+pub fn json() -> Value {
+    Value::Object(detalles().into_iter().map(|(id, detalle)| (id, serde_json::to_value(detalle).unwrap_or(Value::Null))).collect())
+}
+
+pub fn activar(cambios: &Value) -> Value {
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    for cuenta in &mut cuentas {
+        if let Some(activa) = cambios.get(&cuenta.id).and_then(Value::as_bool) {
+            cuenta.activa = activa;
+        }
+    }
+    if cuentas.is_empty() || cuentas.iter().any(|cuenta| cuenta.activa) {
+        let _ = rutas::guardar(&rutas::cuentas(), &cuentas);
+    }
+    drop(_candado);
+    json()
+}
+
+pub fn agregar(servicio: &str) -> ResultadoAgregar {
+    if !["Claude", "Codex"].contains(&servicio) {
+        return ResultadoAgregar { ok: false, id: None, mensaje: Some("servicio inválido".into()) };
+    }
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    let minuscula = servicio.to_ascii_lowercase();
+    let mut numero = 2u32;
+    let dir = loop {
+        let candidata = rutas::home().join(format!(".{minuscula}-{numero}"));
+        if !candidata.exists() && cuentas.iter().all(|cuenta| cuenta.dir != candidata) {
+            break candidata;
+        }
+        numero += 1;
+    };
+    if let Err(error) = fs::create_dir_all(&dir) {
+        return ResultadoAgregar { ok: false, id: None, mensaje: Some(error.to_string()) };
+    }
+    let id = format!("{servicio}-{numero}");
+    cuentas.push(Cuenta { id: id.clone(), servicio: servicio.into(), dir, activa: true, creada: true });
+    if let Err(error) = rutas::guardar(&rutas::cuentas(), &cuentas) {
+        return ResultadoAgregar { ok: false, id: None, mensaje: Some(error.to_string()) };
+    }
+    ResultadoAgregar { ok: true, id: Some(id), mensaje: None }
+}
+
+fn quitar_clave(ruta: &Path, seccion: Option<&str>, id: &str) {
+    let Some(mut valor) = rutas::leer(ruta) else { return };
+    let objeto = match seccion {
+        Some(seccion) => valor.get_mut(seccion).and_then(Value::as_object_mut),
+        None => valor.as_object_mut(),
+    };
+    if objeto.is_some_and(|objeto| objeto.remove(id).is_some()) {
+        let _ = rutas::guardar(ruta, &valor);
+    }
+}
+
+fn intercambiar_clave(ruta: &Path, seccion: &str, a: &str, b: &str) {
+    let Some(mut valor) = rutas::leer(ruta) else { return };
+    let Some(objeto) = valor.get_mut(seccion).and_then(Value::as_object_mut) else { return };
+    let va = objeto.remove(a);
+    let vb = objeto.remove(b);
+    if let Some(valor) = vb {
+        objeto.insert(a.into(), valor);
+    }
+    if let Some(valor) = va {
+        objeto.insert(b.into(), valor);
+    }
+    let _ = rutas::guardar(ruta, &valor);
+}
+
+fn limpiar_id(id: &str) {
+    quitar_clave(&rutas::renovar(), Some("cuentas"), id);
+    quitar_clave(&rutas::estado(), Some("cuentas"), id);
+    quitar_clave(&rutas::uso(), None, id);
+    quitar_clave(&rutas::local(), None, id);
+    for seccion in ["uso", "semana", "listo", "sesion"] {
+        quitar_clave(&rutas::avisos_estado(), Some(seccion), id);
+    }
+}
+
+pub fn eliminar(id: &str) -> Value {
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    let Some(posicion) = cuentas.iter().position(|cuenta| cuenta.id == id) else {
+        drop(_candado);
+        return json();
+    };
+    let cuenta = cuentas.remove(posicion);
+    let _ = rutas::guardar(&rutas::cuentas(), &cuentas);
+    drop(_candado);
+    ping::cerrar_sesion(&cuenta);
+    if cuenta.creada && !predeterminada(&cuenta) {
+        let _ = fs::remove_dir_all(&cuenta.dir);
+    }
+    limpiar_id(id);
+    json()
+}
+
+fn escribir_opcional(ruta: &Path, contenido: Option<&[u8]>) -> std::io::Result<()> {
+    if let Some(contenido) = contenido {
+        if let Some(dir) = ruta.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = ruta.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, contenido)?;
+        fs::rename(tmp, ruta)
+    } else {
+        match fs::remove_file(ruta) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn intercambiar_archivos(a: &Path, b: &Path) -> std::io::Result<()> {
+    let va = fs::read(a).ok();
+    let vb = fs::read(b).ok();
+    escribir_opcional(a, vb.as_deref())?;
+    escribir_opcional(b, va.as_deref())
+}
+
+fn ruta_identidad_claude(cuenta: &Cuenta) -> PathBuf {
+    if cuenta.dir == rutas::home().join(".claude") { rutas::home().join(".claude.json") } else { cuenta.dir.join(".claude.json") }
+}
+
+fn intercambiar_oauth(a: &Path, b: &Path) -> std::io::Result<()> {
+    let mut va = rutas::leer(a).unwrap_or_else(|| json!({}));
+    let mut vb = rutas::leer(b).unwrap_or_else(|| json!({}));
+    let oa = va.as_object_mut().and_then(|o| o.remove("oauthAccount"));
+    let ob = vb.as_object_mut().and_then(|o| o.remove("oauthAccount"));
+    if let Some(oauth) = ob {
+        va.as_object_mut().unwrap().insert("oauthAccount".into(), oauth);
+    }
+    if let Some(oauth) = oa {
+        vb.as_object_mut().unwrap().insert("oauthAccount".into(), oauth);
+    }
+    if a.exists() || va.as_object().is_some_and(|o| !o.is_empty()) {
+        rutas::guardar(a, &va)?;
+    }
+    if b.exists() || vb.as_object().is_some_and(|o| !o.is_empty()) {
+        rutas::guardar(b, &vb)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn procesos_en_ejecucion(servicio: &str) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let buscado = format!("{}.exe", servicio.to_ascii_lowercase());
+    let mut encontrado = false;
+    unsafe {
+        let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if foto != INVALID_HANDLE_VALUE {
+            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
+            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut hay = Process32FirstW(foto, &mut entrada) != 0;
+            while hay {
+                let largo = entrada.szExeFile.iter().position(|c| *c == 0).unwrap_or(entrada.szExeFile.len());
+                if String::from_utf16_lossy(&entrada.szExeFile[..largo]).eq_ignore_ascii_case(&buscado) {
+                    encontrado = true;
+                    break;
+                }
+                hay = Process32NextW(foto, &mut entrada) != 0;
+            }
+            CloseHandle(foto);
+        }
+    }
+    if encontrado {
+        return true;
+    }
+    let filtro = format!("$s='{}'; @(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -ieq 'node.exe' -and $_.CommandLine -match $s }}).Count", servicio.to_ascii_lowercase());
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &filtro])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|salida| String::from_utf8(salida.stdout).ok())
+        .and_then(|texto| texto.trim().parse::<u32>().ok())
+        .is_some_and(|cuenta| cuenta > 0)
+}
+
+#[cfg(not(windows))]
+fn procesos_en_ejecucion(_servicio: &str) -> bool {
+    false
+}
+
+pub fn usar(id: &str) -> Result<Value, String> {
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    let posicion = cuentas.iter().position(|cuenta| cuenta.id == id).ok_or_else(|| "cuenta no encontrada".to_string())?;
+    let cuenta = cuentas[posicion].clone();
+    if predeterminada(&cuenta) {
+        return Err("la cuenta ya es predeterminada".into());
+    }
+    let posicion_predeterminada = cuentas
+        .iter()
+        .position(|otra| otra.servicio == cuenta.servicio && predeterminada(otra))
+        .ok_or_else(|| "no hay cuenta predeterminada".to_string())?;
+    if procesos_en_ejecucion(&cuenta.servicio) {
+        return Err(format!("Cierra {} antes de cambiar de cuenta", if cuenta.servicio == "Claude" { "Claude Code" } else { "Codex" }));
+    }
+    let predeterminada = cuentas[posicion_predeterminada].clone();
+    intercambiar_archivos(&credenciales(&predeterminada), &credenciales(&cuenta)).map_err(|e| e.to_string())?;
+    if cuenta.servicio == "Claude" {
+        intercambiar_oauth(&ruta_identidad_claude(&predeterminada), &ruta_identidad_claude(&cuenta)).map_err(|e| e.to_string())?;
+    }
+    let activa = cuentas[posicion].activa;
+    cuentas[posicion].activa = cuentas[posicion_predeterminada].activa;
+    cuentas[posicion_predeterminada].activa = activa;
+    intercambiar_clave(&rutas::renovar(), "cuentas", &cuenta.id, &predeterminada.id);
+    intercambiar_clave(&rutas::estado(), "cuentas", &cuenta.id, &predeterminada.id);
+    quitar_clave(&rutas::uso(), None, &cuenta.id);
+    quitar_clave(&rutas::uso(), None, &predeterminada.id);
+    quitar_clave(&rutas::local(), None, &cuenta.id);
+    quitar_clave(&rutas::local(), None, &predeterminada.id);
+    rutas::guardar(&rutas::cuentas(), &cuentas).map_err(|e| e.to_string())?;
+    drop(_candado);
+    Ok(json())
+}
+
+pub fn id_para_dir(servicio: &str, dir: &Path) -> Option<String> {
+    lista().into_iter().find(|cuenta| cuenta.servicio == servicio && cuenta.dir == dir).map(|cuenta| cuenta.id)
+}
+
+pub fn titulo(id: &str) -> String {
+    detalles()
+        .into_iter()
+        .find(|(cuenta, _)| cuenta == id)
+        .map(|(_, detalle)| {
+            let multiples = lista().into_iter().filter(|cuenta| cuenta.activa && cuenta.servicio == detalle.servicio).count() > 1;
+            if multiples { format!("{} · {}", detalle.servicio, detalle.iniciales) } else { detalle.servicio }
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temporal(nombre: &str) -> PathBuf {
+        let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let ruta = std::env::temp_dir().join(format!("luse-{nombre}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&ruta).unwrap();
+        ruta
+    }
+
+    fn escribir(ruta: &Path, valor: &Value) {
+        fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+        fs::write(ruta, serde_json::to_vec(valor).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn detecta_y_migra_servicios() {
+        let home = temporal("detectar");
+        escribir(&home.join(".claude/.credentials.json"), &json!({"claudeAiOauth": {"accessToken": "a"}}));
+        escribir(&home.join(".codex-2/auth.json"), &json!({"tokens": {"access_token": "b"}}));
+        let predeterminadas = BTreeMap::from([
+            ("Claude".into(), home.join(".claude")),
+            ("Codex".into(), home.join(".codex")),
+        ]);
+        let cuentas = detectar(&home, &predeterminadas, Some(&json!({"Claude": false, "Codex": true})));
+        assert_eq!(cuentas.iter().map(|c| (&c.id, c.activa)).collect::<Vec<_>>(), vec![(&"Claude".into(), false), (&"Codex-2".into(), true)]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn genera_iniciales_y_resuelve_colision() {
+        let identidad = Identidad { nombre: "Aleff Espinosa".into(), ..Default::default() };
+        assert_eq!(iniciales(&identidad, 1), "AE");
+        let correo = Identidad { nombre: "a.leff@example.com".into(), correo: true, ..Default::default() };
+        assert_eq!(iniciales(&correo, 2), "AL");
+        assert_eq!(iniciales(&Identidad::default(), 3), "3");
+        let cuentas = vec![candidata("Claude", PathBuf::from("a"), None), candidata("Claude", PathBuf::from("b"), Some(2))];
+        let identidades = vec![
+            Identidad { nombre: "Aleff Espinosa".into(), ..Default::default() },
+            Identidad { nombre: "Ana Estevez".into(), ..Default::default() },
+        ];
+        assert_eq!(iniciales_unicas(&cuentas, &identidades), vec!["AE", "AE2"]);
+    }
+
+    #[test]
+    fn ids_predeterminados_son_compatibles() {
+        assert_eq!(candidata("Claude", PathBuf::from("a"), None).id, "Claude");
+        assert_eq!(candidata("Codex", PathBuf::from("b"), None).id, "Codex");
+        assert_eq!(candidata("Claude", PathBuf::from("c"), Some(2)).id, "Claude-2");
+    }
+
+    #[test]
+    fn intercambia_archivos_temporales() {
+        let dir = temporal("intercambiar");
+        let a = dir.join("a.json");
+        let b = dir.join("b.json");
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        intercambiar_archivos(&a, &b).unwrap();
+        assert_eq!(fs::read_to_string(&a).unwrap(), "b");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "a");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn agrega_y_elimina_en_lista() {
+        let mut cuentas = vec![candidata("Claude", PathBuf::from(".claude"), None)];
+        cuentas.push(Cuenta { id: "Claude-2".into(), servicio: "Claude".into(), dir: PathBuf::from(".claude-2"), activa: true, creada: true });
+        assert_eq!(cuentas.len(), 2);
+        cuentas.retain(|cuenta| cuenta.id != "Claude-2");
+        assert_eq!(cuentas.iter().map(|cuenta| cuenta.id.as_str()).collect::<Vec<_>>(), vec!["Claude"]);
+    }
+}
