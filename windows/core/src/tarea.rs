@@ -5,7 +5,7 @@ mod imp {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    const NOMBRE: &str = "LUSE\\Auto-inicio";
+    const NOMBRE: &str = "LUSE\\Fresh Start";
 
     fn schtasks(args: &[&str]) -> bool {
         Command::new("schtasks")
@@ -34,7 +34,7 @@ mod imp {
         let xml = format!(
             r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>LUSE auto-inicio</Description></RegistrationInfo>
+  <RegistrationInfo><Description>LUSE Fresh Start</Description></RegistrationInfo>
   <Triggers><TimeTrigger><StartBoundary>{}</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>

@@ -76,15 +76,15 @@ PY
 servidor() {
   if command -v loginctl >/dev/null && command -v systemctl >/dev/null; then
     if loginctl enable-linger "$(id -un)" 2>/dev/null; then
-      t "Servidor: el auto-inicio seguirá funcionando sin sesión abierta (linger activado)." \
-        "Server: auto-start keeps running without a login session (linger enabled)."
+      t "Servidor: el Fresh Start seguirá funcionando sin sesión abierta (linger activado)." \
+        "Server: Fresh Start keeps running without a login session (linger enabled)."
     else
-      t "Servidor: para que el auto-inicio funcione sin sesión abierta, ejecuta: sudo loginctl enable-linger $(id -un)" \
-        "Server: to keep auto-start running without a login session, run: sudo loginctl enable-linger $(id -un)"
+      t "Servidor: para que el Fresh Start funcione sin sesión abierta, ejecuta: sudo loginctl enable-linger $(id -un)" \
+        "Server: to keep Fresh Start running without a login session, run: sudo loginctl enable-linger $(id -un)"
     fi
   fi
-  t "Uso: ai-uso -v · Auto-inicio: ai-uso auto-inicio on --desde 6 --dias L-V" \
-    "Usage: ai-uso -v · Auto-start: ai-uso auto-inicio on --desde 6 --dias 0-4"
+  t "Uso: ai-uso -v · Fresh Start: ai-uso fresh-start on --desde 6 --dias L-V" \
+    "Usage: ai-uso -v · Fresh Start: ai-uso fresh-start on --desde 6 --dias 0-4"
 }
 
 if [ "${1:-}" = "--desinstalar" ]; then
