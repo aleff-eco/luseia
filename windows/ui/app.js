@@ -10,6 +10,7 @@ const TEXTOS = es ? {
     resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
     sinSesion: 'Sin sesión', cliNoInstalada: 'CLI no instalada', iniciarSesion: 'Iniciar sesión', instalar: 'Instalar',
+    copiar: 'Copiar', copiado: 'Copiado', probar: 'Probar',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
@@ -18,6 +19,7 @@ const TEXTOS = es ? {
     resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
+    copiar: 'Copy', copiado: 'Copied', probar: 'Test',
 };
 const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
@@ -25,10 +27,17 @@ const ETIQUETAS_EN = {
     explicacion: 'Sends a tiny message when each window opens so your quota resets sooner.', cuentas: 'Accounts',
     desde: 'From', hasta: 'Until', dias: 'Days', despertar: 'Wake the computer',
     restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
+    servicios: 'Services', panel: 'Tray', numero: 'Number', circulo: 'Circle',
+    avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
+    notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
 };
+const EVENTOS = es
+    ? [['estado', 'Cambios'], ['fresh', 'Inicios'], ['fallo', 'Fallos'], ['uso', 'Uso'], ['listo', 'Listo'], ['sesion', 'Sesión']]
+    : [['estado', 'Changes'], ['fresh', 'Starts'], ['fallo', 'Failures'], ['uso', 'Usage'], ['listo', 'Ready'], ['sesion', 'Session']];
+const PESTANAS = ['general', 'fresh', 'avisos'];
 
 const $ = id => document.getElementById(id);
-const estado = {datos: {}, renovar: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false, cuentas: {}};
+const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false, cuentas: {}};
 
 const hora = h => `${String(h % 24).padStart(2, '0')}:00`;
 const reloj = ts => new Date(ts * 1000).toLocaleTimeString(navigator.language, {hour: '2-digit', minute: '2-digit', hour12: false});
@@ -85,7 +94,7 @@ function elemento(etiqueta, clase, texto) {
 
 function pintarServicios() {
     const contenedor = $('servicios');
-    const nombres = Object.keys(estado.datos);
+    const nombres = Object.keys(estado.datos).filter(nombre => estado.cuentas[nombre]?.activa !== false);
     pintarAccesos();
     contenedor.replaceChildren(...nombres.map(nombre => {
         const d = estado.datos[nombre] || {};
@@ -120,8 +129,9 @@ function pintarServicios() {
 }
 
 function pintarAccesos() {
-    const faltan = Object.entries(estado.cuentas).filter(([n, c]) => !c.sesion && !(n in estado.datos));
-    $('vacio').hidden = Object.keys(estado.datos).length > 0 || faltan.length > 0;
+    const faltan = Object.entries(estado.cuentas).filter(([n, c]) => c.activa && !c.sesion && !(n in estado.datos));
+    const conDatos = Object.keys(estado.datos).some(nombre => estado.cuentas[nombre]?.activa !== false);
+    $('vacio').hidden = conDatos || faltan.length > 0;
     $('accesos').replaceChildren(...faltan.map(([nombre, c]) => {
         const fila = elemento('div', 'servicio-cabecera acceso');
         const logo = elemento('span', 'logo');
@@ -138,7 +148,8 @@ function pintarAccesos() {
 
 async function cargarCuentas() {
     estado.cuentas = await invoke('cuentas');
-    if (Object.entries(estado.cuentas).some(([n, c]) => c.sesion && !(n in estado.datos)))
+    pintarServiciosConfiguracion();
+    if (Object.entries(estado.cuentas).some(([n, c]) => c.activa && c.sesion && !(n in estado.datos)))
         refrescar(true);
     pintarAccesos();
 }
@@ -162,6 +173,7 @@ function interruptor(id, activo) {
 function pintarRenovar() {
     const r = estado.renovar;
     interruptor('renovar', r.activo);
+    interruptor('renovar-config', r.activo);
     interruptor('despertar', r.despertar);
     $('renovar').closest('.fila').querySelector('.fila-icono').classList.toggle('activo', Boolean(r.activo));
     $('renovar-resumen').textContent = !r.activo ? TEXTOS.resumen : r.proximo ? TEXTOS.proximo(cuando(r.proximo)) : TEXTOS.sinPendientes;
@@ -200,12 +212,60 @@ function pintarRenovar() {
     ajustarAlto();
 }
 
+function pintarAvisos() {
+    const avisos = estado.avisos;
+    interruptor('avisos', avisos.activo);
+    $('icono-avisos').classList.toggle('activo', Boolean(avisos.activo));
+    $('avisos-detalle').hidden = !avisos.activo;
+    $('tema').textContent = avisos.tema || '';
+    $('umbrales').replaceChildren(...[75, 80, 90, 95, 100].map(nivel => {
+        const chip = elemento('button', 'chip', String(nivel));
+        chip.setAttribute('aria-pressed', String((avisos.umbrales || []).includes(nivel)));
+        chip.onclick = () => {
+            const elegidos = avisos.umbrales || [];
+            cambiarAvisos({umbrales: elegidos.includes(nivel) ? elegidos.filter(n => n !== nivel) : [...elegidos, nivel].sort((a, b) => a - b)});
+        };
+        return chip;
+    }));
+    $('eventos').replaceChildren(...EVENTOS.map(([clave, etiqueta]) => {
+        const chip = elemento('button', 'chip', etiqueta);
+        chip.setAttribute('aria-pressed', String(avisos.eventos?.[clave] === true));
+        chip.onclick = () => cambiarAvisos({eventos: {[clave]: avisos.eventos?.[clave] !== true}});
+        return chip;
+    }));
+    ajustarAlto();
+}
+
 const METRICAS = ['cpu', 'ram', 'gpu'];
 const metricaVisible = m => estado.prefs[m] !== false;
+
+function pintarServiciosConfiguracion() {
+    const nombres = ['Claude', 'Codex'];
+    const activas = nombres.filter(nombre => estado.cuentas[nombre]?.activa !== false).length;
+    $('servicios-config').replaceChildren(...nombres.map(nombre => {
+        const fila = elemento('div', 'fila');
+        const logo = elemento('span', 'logo');
+        logo.innerHTML = estado.logos[nombre] || '';
+        const texto = elemento('div', 'fila-texto');
+        texto.append(elemento('strong', '', nombre));
+        const boton = elemento('button', 'interruptor');
+        const activa = estado.cuentas[nombre]?.activa !== false;
+        boton.setAttribute('role', 'switch');
+        boton.setAttribute('aria-label', nombre);
+        boton.setAttribute('aria-checked', String(activa));
+        boton.disabled = activa && activas === 1;
+        boton.onclick = () => cambiarServicio(nombre, !activa);
+        fila.append(logo, texto, boton);
+        return fila;
+    }));
+    ajustarAlto();
+}
 
 function pintarPreferencias() {
     for (const boton of $('modo').children)
         boton.setAttribute('aria-pressed', String((boton.dataset.valor === 'libre') === Boolean(estado.prefs.libre)));
+    for (const boton of $('panel').children)
+        boton.setAttribute('aria-pressed', String((boton.dataset.valor === 'circulo') === Boolean(estado.prefs.circulo)));
     interruptor('inicio', estado.prefs.inicio);
     for (const chip of $('metricas').children)
         chip.setAttribute('aria-pressed', String(metricaVisible(chip.dataset.metrica)));
@@ -224,12 +284,48 @@ async function cambiarRenovar(cambios) {
     pintarRenovar();
 }
 
+async function cambiarAvisos(cambios) {
+    const anterior = estado.avisos;
+    estado.avisos = {
+        ...estado.avisos,
+        ...cambios,
+        ...(cambios.eventos ? {eventos: {...estado.avisos.eventos, ...cambios.eventos}} : {}),
+    };
+    pintarAvisos();
+    try {
+        estado.avisos = await invoke('avisos_config', {cambios});
+    } catch (error) {
+        estado.avisos = anterior;
+        console.error(error);
+    }
+    pintarAvisos();
+}
+
 async function cambiarPreferencias(cambios) {
     estado.prefs = {...estado.prefs, ...cambios};
     pintarPreferencias();
     pintarServicios();
     estado.prefs = await invoke('guardar_preferencias', {cambios});
     pintarPreferencias();
+}
+
+async function cambiarServicio(nombre, activa) {
+    const anterior = estado.cuentas;
+    estado.cuentas = {...estado.cuentas, [nombre]: {...estado.cuentas[nombre], activa}};
+    pintarServiciosConfiguracion();
+    pintarServicios();
+    try {
+        estado.cuentas = await invoke('servicios', {cambios: {[nombre]: activa}});
+        estado.renovar = await invoke('renovar_estado');
+        pintarServiciosConfiguracion();
+        pintarRenovar();
+        await refrescar(true);
+    } catch (error) {
+        estado.cuentas = anterior;
+        pintarServiciosConfiguracion();
+        pintarServicios();
+        console.error(error);
+    }
 }
 
 async function muestrear() {
@@ -246,6 +342,20 @@ let ajustePendiente = 0;
 function ajustarAlto() {
     cancelAnimationFrame(ajustePendiente);
     ajustePendiente = requestAnimationFrame(() => invoke('ajustar_alto', {alto: document.getElementById('app').offsetHeight}));
+}
+
+function cambiarPestana(nombre, recordar = true) {
+    if (!PESTANAS.includes(nombre))
+        nombre = 'general';
+    for (const boton of $('pestanas').children) {
+        const activa = boton.dataset.pestana === nombre;
+        boton.setAttribute('aria-selected', String(activa));
+        boton.tabIndex = activa ? 0 : -1;
+        $(boton.getAttribute('aria-controls')).hidden = !activa;
+    }
+    if (recordar)
+        localStorage.setItem('luse-pestana', nombre);
+    ajustarAlto();
 }
 
 let cancelarRestablecer = 0;
@@ -269,11 +379,15 @@ async function restablecer() {
     try {
         estado.renovar = await invoke('restablecer');
         estado.prefs = await invoke('preferencias');
+        estado.cuentas = await invoke('cuentas');
+        estado.avisos = await invoke('avisos_estado');
         estado.closeGo = false;
         interruptor('closego', false);
         $('icono-closego').classList.remove('activo');
         pintarPreferencias();
+        pintarServiciosConfiguracion();
         pintarRenovar();
+        pintarAvisos();
         refrescar(true);
         muestrear();
     } finally {
@@ -288,6 +402,7 @@ function mostrarAjustes(abrir) {
     $('volver').hidden = !abrir;
     $('refrescar').hidden = abrir;
     $('engranaje').hidden = abrir;
+    $('logo-luse').hidden = abrir;
     $('titulo').textContent = abrir ? TEXTOS.configuracion : TEXTOS.cabecera;
     ajustarAlto();
 }
@@ -309,6 +424,8 @@ async function alMostrar() {
     $('icono-closego').classList.toggle('activo', estado.closeGo);
     estado.renovar = await invoke('renovar_estado');
     pintarRenovar();
+    estado.avisos = await invoke('avisos_estado');
+    pintarAvisos();
     refrescar(false);
     muestrear();
     cargarCuentas();
@@ -324,11 +441,29 @@ async function iniciar() {
     for (const nombre of ['Claude', 'Codex'])
         estado.logos[nombre] = await invoke('logo', {servicio: nombre});
     $('icono-closego').innerHTML = await invoke('logo', {servicio: 'closego'});
+    $('icono-renovar').innerHTML = await invoke('logo', {servicio: 'freshstart'});
+    const logoLuse = await invoke('logo', {servicio: 'luse'});
+    $('logo-luse').src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoLuse)}`;
 
     $('volver').onclick = () => mostrarAjustes(false);
     $('engranaje').onclick = () => mostrarAjustes(true);
     $('refrescar').onclick = () => refrescar(true);
     $('renovar').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
+    $('renovar-config').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
+    $('avisos').onclick = () => cambiarAvisos({activo: estado.avisos.activo !== true});
+    $('copiar-tema').onclick = async () => {
+        await navigator.clipboard.writeText(estado.avisos.tema || '');
+        $('copiar-tema').textContent = TEXTOS.copiado;
+        setTimeout(() => $('copiar-tema').textContent = TEXTOS.copiar, 1500);
+    };
+    $('probar-avisos').onclick = async () => {
+        $('probar-avisos').disabled = true;
+        try {
+            await invoke('avisos_probar');
+        } finally {
+            $('probar-avisos').disabled = false;
+        }
+    };
     $('despertar').onclick = () => cambiarRenovar({despertar: estado.renovar.despertar !== true});
     $('desde').onchange = e => {
         const desde = Number(e.target.value);
@@ -339,8 +474,30 @@ async function iniciar() {
     $('inicio').onclick = () => cambiarPreferencias({inicio: estado.prefs.inicio !== true});
     for (const boton of $('modo').children)
         boton.onclick = () => cambiarPreferencias({libre: boton.dataset.valor === 'libre'});
+    for (const boton of $('panel').children)
+        boton.onclick = () => cambiarPreferencias({circulo: boton.dataset.valor === 'circulo'});
     for (const chip of $('metricas').children)
         chip.onclick = () => cambiarPreferencias({[chip.dataset.metrica]: !metricaVisible(chip.dataset.metrica)});
+    for (const boton of $('pestanas').children)
+        boton.onclick = () => cambiarPestana(boton.dataset.pestana);
+    $('pestanas').onkeydown = e => {
+        const actual = PESTANAS.indexOf(document.activeElement.dataset.pestana);
+        let siguiente = actual;
+        if (e.key === 'ArrowRight')
+            siguiente = (actual + 1) % PESTANAS.length;
+        else if (e.key === 'ArrowLeft')
+            siguiente = (actual - 1 + PESTANAS.length) % PESTANAS.length;
+        else if (e.key === 'Home')
+            siguiente = 0;
+        else if (e.key === 'End')
+            siguiente = PESTANAS.length - 1;
+        else
+            return;
+        e.preventDefault();
+        cambiarPestana(PESTANAS[siguiente]);
+        $(`pestana-${PESTANAS[siguiente]}`).focus();
+    };
+    cambiarPestana(localStorage.getItem('luse-pestana'), false);
     $('closego').onclick = async () => {
         const activar = !estado.closeGo;
         estado.closeGo = activar;
@@ -379,10 +536,14 @@ async function iniciar() {
 
     estado.prefs = await invoke('preferencias');
     pintarPreferencias();
+    estado.cuentas = await invoke('cuentas');
+    pintarServiciosConfiguracion();
     estado.datos = await invoke('datos');
     pintarServicios();
     estado.renovar = await invoke('renovar_estado');
     pintarRenovar();
+    estado.avisos = await invoke('avisos_estado');
+    pintarAvisos();
     setInterval(() => {
         if (document.visibilityState === 'visible')
             muestrear();

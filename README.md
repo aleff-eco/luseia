@@ -18,7 +18,7 @@
 <p align="center">
   <img src="docs/panel.png" width="300" alt="Panel de LUSE con el uso de Claude y Codex, Close &amp; Go, Fresh Start y recursos">
   &nbsp;&nbsp;
-  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE: apariencia, recursos, Fresh Start y restablecer">
+  <img src="docs/configuracion.png" width="300" alt="Configuración de LUSE, pestaña General: servicios, apariencia, recursos y restablecer">
 </p>
 
 ## Características
@@ -27,21 +27,24 @@
 - **Fresh Start**: abre tu ventana de 5 horas a la hora que elijas para que se reinicie antes.
 - **Close & Go**: cierra la tapa sin que la laptop se suspenda.
 - **Recursos**: CPU, RAM y GPU del sistema y de LUSE; cada métrica se activa o desactiva por separado.
-- **Configuración en el propio panel** con el botón de engranaje, y un botón **Restablecer** por si algo falla.
+- **Configuración en el propio panel** con el botón de engranaje, ordenada en tres pestañas (General, Fresh Start y Avisos), y un botón **Restablecer** por si algo falla.
+- **Avisos al celular** con la app gratuita [ntfy](https://ntfy.sh): Fresh Start, uso al 80/95/100 %, refresco listo y sesión vencida.
+- **Servicios a tu medida**: activa o desactiva Claude o Codex; el desactivado desaparece del panel, no se consulta y no recibe Fresh Start.
 - **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión o se venció, el panel lo indica y muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
-- Dos diseños (número o círculo con el logo) y porcentaje usado o libre.
+- Dos diseños (número o círculo con el logo, también en la bandeja de Windows) y porcentaje usado o libre.
 - Ligero: sin dependencias externas de Python, con caché y respeto de los límites de consulta.
 - En español o inglés según el idioma del sistema.
 
 ## Compatibilidad
 
-| Sistema | Uso | Fresh Start | Close & Go | Configuración y recursos | Cómo aparece |
-|---|:-:|:-:|:-:|:-:|---|
-| **KDE Plasma 6** | ✅ | ✅ | ✅ | ✅ | Widget en el panel |
-| **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
-| **Cinnamon y MATE** | ✅ | ✅ | ✅ | Terminal | Applet de comando |
-| **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | Terminal | Comando para el panel |
-| **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
+| Sistema | Uso | Fresh Start | Close & Go | Avisos | Configuración y recursos | Cómo aparece |
+|---|:-:|:-:|:-:|:-:|:-:|---|
+| **KDE Plasma 6** | ✅ | ✅ | ✅ | ✅ | ✅ | Widget en el panel |
+| **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
+| **Cinnamon y MATE** | ✅ | ✅ | ✅ | ✅ | Terminal | Applet de comando |
+| **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | ✅ | Terminal | Comando para el panel |
+| **Servidor sin escritorio** | ✅ | ✅ | – | ✅ | Terminal | `ai-uso` y `ai-uso avisos` |
+| **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
 
 \* Close & Go ajusta automáticamente KDE, GNOME, XFCE, Cinnamon y MATE; en otros entornos bloquea la suspensión con `systemd-inhibit` o `elogind-inhibit`.
 
@@ -86,23 +89,29 @@ Cuentas: Claude, Codex
 Horario: 06:00 – todo el día · L M X J V
 Ventanas: 06:00–11:00 · 11:00–16:00 · 16:00–21:00 · 21:00–02:00
 Próximo: mañana 06:00
+
+$ ai-uso avisos on
+Avisos: activos
+Tema: luse-4ab1dd81c43fa929208e
 ```
 
-No abre puertos ni interfaces web: todo pasa por la terminal.
+No abre puertos ni interfaces web: todo pasa por la terminal, y con `ai-uso avisos on` recibes en el celular lo que pasa en el servidor.
 
 ### Windows
 
-Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con un anillo por cada IA con sesión iniciada, arranca con Windows y conecta la statusline de Claude Code.
+Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con el porcentaje de cada IA con sesión iniciada (o un anillo, si lo prefieres), arranca con Windows y conecta la statusline de Claude Code.
 
 ## Fresh Start
 
 La ventana de 5 horas empieza con tu primer mensaje. Si empiezas a trabajar a las 8 pero LUSE la abre a las 6, se reinicia a las 11 en vez de a las 13, y sigue encadenando ventanas (11:00, 16:00…) mientras estés dentro del horario.
 
-Configúralo con el engranaje del panel:
+Configúralo en la pestaña **Fresh Start** del engranaje:
+
+<p align="center"><img src="docs/fresh-start.png" width="300" alt="Pestaña Fresh Start: cuentas, horario, días y ventanas"></p>
 
 | Opción | Qué hace |
 |---|---|
-| Cuentas | Claude, Codex o ambas |
+| Cuentas | Claude, Codex o ambas. Por defecto, las que tienen sesión iniciada; si eliges a mano, se respeta tu elección |
 | Desde / Hasta | Hora del primer inicio y hasta cuándo encadenar ventanas («Todo el día» llega a medianoche) |
 | Días | Días de la semana en que se activa |
 | Despertar el equipo | Solo Windows: enciende el equipo suspendido para el ping |
@@ -128,6 +137,32 @@ Activa el interruptor en el panel (o `close-go on`) y cierra la tapa: la pantall
 - En Windows cambia la acción de la tapa a «No hacer nada» con `powercfg`, mantiene el equipo despierto y apaga la pantalla en cuanto cierras la tapa.
 - En todos los sistemas la pantalla se apaga al cerrar la tapa, salvo que tengas un monitor externo conectado: así sigues trabajando en él.
 - Al desactivarlo restaura tu configuración. Se apaga solo si la batería baja al 10% sin cargador y no se mantiene tras reiniciar.
+
+## Avisos al celular
+
+LUSE puede avisarte en el celular con [ntfy](https://ntfy.sh), una app gratuita y de código abierto para Android e iOS que no pide cuenta.
+
+1. Instala ntfy en tu celular.
+2. En la pestaña **Avisos** de la configuración activa **Avisos al celular** (o `ai-uso avisos on`). LUSE crea un tema privado al azar, por ejemplo `luse-4ab1dd81c43fa929208e`, y envía un aviso de prueba.
+3. En la app pulsa **+**, escribe ese tema y suscríbete. Desde el panel puedes copiarlo o volver a probar.
+
+<p align="center"><img src="docs/avisos.png" width="300" alt="Pestaña Avisos: tema de ntfy, umbrales de uso y eventos"></p>
+
+En la misma pestaña eliges los umbrales de uso y de qué eventos quieres enterarte.
+
+| Aviso | Cuándo llega |
+|---|---|
+| Fresh Start o Close & Go activado | Al encenderlos o apagarlos, con tus horas de inicio |
+| Tu fresh de las 06:00 se realizó correctamente | Tras cada inicio; el primero del día incluye el horario de hoy |
+| Tu fresh falló | Solo el primer fallo seguido; LUSE reintenta solo |
+| Tu uso llegó al 80 %, 95 % o 100 % | Una vez por ventana; los umbrales (75, 80, 90, 95, 100) se eligen en el panel. La semana avisa al 90 y al 100 % |
+| Tu refresco está listo | Cuando tu ventana de 5 horas se reinicia y Fresh Start no la va a iniciar |
+| Sesión vencida | Cuando Claude o Codex piden iniciar sesión de nuevo |
+
+- Los avisos llevan el nombre del equipo, para distinguir la laptop del servidor.
+- Solo se envían porcentajes y horas: nunca tokens, correos ni el contenido de tus conversaciones.
+- Quien conozca el tema puede leer los avisos, por eso es largo y aleatorio. Si prefieres tu propio servidor: `ai-uso avisos --servidor https://tu-ntfy --token TU_TOKEN`.
+- El aviso de «refresco listo» usa un timer de systemd a la hora exacta del reinicio; sin systemd llega con la siguiente consulta.
 
 ## Recursos
 
@@ -165,13 +200,15 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `ai-uso fresh-start` | Estado del Fresh Start: cuentas, horario, ventanas, próximo inicio y último ping |
 | `ai-uso fresh-start on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el Fresh Start; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
 | `ai-uso --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
+| `ai-uso servicios [claude\|codex on\|off]` | Muestra o cambia qué servicios usa LUSE (al menos uno queda activo) |
+| `ai-uso avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
 | `ai-uso --recursos` | Consumo de LUSE en la última hora |
 | `ai-uso --restablecer` | Vuelve a los valores de fábrica |
 | `close-go on` · `off` · `estado` | Activa, desactiva o consulta Close & Go |
 
 ## Cómo funciona y privacidad
 
-LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens ni envía datos a terceros. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
+LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens ni envía datos a terceros; solo si activas los avisos, manda a ntfy el texto de cada aviso. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
 
 - Para Claude, la fuente principal es la statusline de Claude Code: el instalador añade `ai-uso --statusline` a `~/.claude/settings.json` (encadenando la tuya si ya tenías una) y cada respuesta actualiza el uso sin peticiones extra. La API solo se consulta cuando ese dato tiene más de 10 minutos.
 - Las consultas de red se hacen como máximo cada 5 minutos por servicio y se guardan en `~/.cache/ai-uso.json`.
@@ -194,9 +231,15 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al publicar una etiqueta `v*` crea el release con el instalador.
 
-## Novedades de la 1.1.1
+## Novedades de la 1.2.0
 
-- Nuevo logo de LUSE.
+- **Avisos al celular** con ntfy: Fresh Start, umbrales de uso, refresco listo y sesión vencida.
+- Configuración ordenada en tres pestañas: General, Fresh Start y Avisos; cabe completa incluso en pantallas bajas.
+- Activa o desactiva Claude o Codex desde **Configuración › General** o con `ai-uso servicios`.
+- Fresh Start elige por defecto las cuentas con sesión iniciada: solo Claude, solo Codex o ambas.
+- Nuevo icono de Fresh Start: un reloj coronado de flamas.
+- La bandeja de Windows estrena el diseño número, que ahora es el predeterminado.
+- Nuevo logo de LUSE, ahora también en la cabecera del panel, en el panel sin datos y en el selector de widgets de KDE.
 - El auto-inicio pasa a llamarse **Fresh Start** (`ai-uso fresh-start`; `ai-uso auto-inicio` sigue funcionando).
 - Si una sesión vence, el panel lo dice («Sesión vencida») y ofrece el botón **Iniciar sesión**.
 - Close & Go apaga la pantalla al cerrar la tapa en Windows y GNOME, salvo con monitor externo.
@@ -213,4 +256,4 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 
 ## Créditos y licencia
 
-LUSE se distribuye bajo la [licencia MIT](LICENSE). Los logos proceden de [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](iconos/LICENSE)). Claude es una marca de Anthropic y Codex es una marca de OpenAI; LUSE no está afiliado a ninguna de las dos.
+LUSE se distribuye bajo la [licencia MIT](LICENSE). El logo de LUSE y los iconos de Fresh Start y Close & Go son propios del proyecto, bajo la misma licencia. Los logos de Claude y Codex proceden de [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](iconos/LICENSE)). Los avisos se entregan con [ntfy](https://ntfy.sh), un servicio de terceros que solo se usa si lo activas. Claude es una marca de Anthropic y Codex es una marca de OpenAI; LUSE no está afiliado a ninguna de las dos.

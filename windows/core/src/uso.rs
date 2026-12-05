@@ -1,4 +1,4 @@
-use crate::rutas;
+use crate::{avisos, rutas};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +38,12 @@ fn is_zero(n: &u32) -> bool {
 pub enum Fallo {
     Http(u16, Option<String>),
     Otro,
+}
+
+pub fn activa(nombre: &str) -> bool {
+    rutas::leer(&rutas::servicios())
+        .and_then(|v| v.get(nombre).and_then(Value::as_bool))
+        .unwrap_or(true)
 }
 
 fn token(nombre: &str) -> Option<Value> {
@@ -164,6 +170,9 @@ pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
     let ahora = rutas::ahora();
     let mut datos = BTreeMap::new();
     for nombre in ["Claude", "Codex"] {
+        if !activa(nombre) {
+            continue;
+        }
         let local = local.as_ref().filter(|_| nombre == "Claude");
         if !sesion_iniciada(nombre) && local.is_none() {
             continue;
@@ -203,6 +212,7 @@ pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
     }
     if red {
         let _ = rutas::guardar(&rutas::uso(), &datos);
+        avisos::evaluar_uso(&datos, ahora);
     }
     datos
         .into_iter()

@@ -4,11 +4,15 @@ use tauri::image::Image;
 const LADO: u32 = 32;
 const CLAUDE: &[u8] = include_bytes!("../../../iconos/claude-symbolic.svg");
 const CODEX: &[u8] = include_bytes!("../../../iconos/codex-symbolic.svg");
+const LUSE: &[u8] = include_bytes!("../../../iconos/luse-symbolic.svg");
 
 pub fn logo(servicio: &str) -> &'static str {
     match servicio {
         "Claude" => include_str!("../../../iconos/claude-symbolic.svg"),
         "Codex" => include_str!("../../../iconos/codex-symbolic.svg"),
+        "luse" => include_str!("../../../iconos/luse.svg"),
+        "luse-symbolic" => include_str!("../../../iconos/luse-symbolic.svg"),
+        "freshstart" => include_str!("../../../iconos/freshstart-symbolic.svg"),
         _ => include_str!("../../../iconos/closego-symbolic.svg"),
     }
 }
@@ -37,9 +41,74 @@ fn dibujar_logo(svg: &[u8], color: [u8; 3]) -> Option<tiny_skia::Pixmap> {
     Some(pixmap)
 }
 
-pub fn dibujar(servicio: &str, valor: Option<f64>, usado: Option<f64>, claro: bool) -> Image<'static> {
-    let mut pixmap = tiny_skia::Pixmap::new(LADO, LADO).expect("tamaño válido");
-    let frente = if claro { [32, 32, 32] } else { [240, 240, 240] };
+fn segmento(
+    pixmap: &mut tiny_skia::Pixmap,
+    pintura: &tiny_skia::Paint,
+    ancho: f32,
+    desde: (f32, f32),
+    hasta: (f32, f32),
+) {
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(desde.0, desde.1);
+    pb.line_to(hasta.0, hasta.1);
+    let Some(ruta) = pb.finish() else { return };
+    let trazo = tiny_skia::Stroke { width: ancho, line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+    pixmap.stroke_path(&ruta, pintura, &trazo, tiny_skia::Transform::identity(), None);
+}
+
+fn dibujar_numero(pixmap: &mut tiny_skia::Pixmap, valor: Option<f64>, usado: Option<f64>, frente: [u8; 3]) {
+    let color = if usado.is_some_and(|v| v >= 80.0) { tono(usado) } else { frente };
+    let mut pintura = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+    pintura.set_color_rgba8(color[0], color[1], color[2], 255);
+    let Some(valor) = valor.filter(|v| v.is_finite()) else {
+        segmento(pixmap, &pintura, 3.5, (9.0, 16.0), (23.0, 16.0));
+        return;
+    };
+    let texto = valor.clamp(0.0, 100.0).round().to_string();
+    let (ancho, espacio, trazo) = match texto.len() {
+        1 => (16.0, 0.0, 3.8),
+        2 => (12.0, 2.0, 3.0),
+        _ => (8.0, 1.5, 2.2),
+    };
+    let total = ancho * texto.len() as f32 + espacio * texto.len().saturating_sub(1) as f32;
+    let inicio = (LADO as f32 - total) / 2.0;
+    let segmentos = [
+        [true, true, true, true, true, true, false],
+        [false, true, true, false, false, false, false],
+        [true, true, false, true, true, false, true],
+        [true, true, true, true, false, false, true],
+        [false, true, true, false, false, true, true],
+        [true, false, true, true, false, true, true],
+        [true, false, true, true, true, true, true],
+        [true, true, true, false, false, false, false],
+        [true, true, true, true, true, true, true],
+        [true, true, true, true, false, true, true],
+    ];
+    for (i, caracter) in texto.chars().enumerate() {
+        let x = inicio + i as f32 * (ancho + espacio);
+        let izquierda = x + trazo * 0.5;
+        let derecha = if caracter == '1' { x + ancho / 2.0 } else { x + ancho - trazo * 0.5 };
+        let arriba = 4.0;
+        let medio = 16.0;
+        let abajo = 28.0;
+        let lineas = [
+            ((izquierda, arriba), (derecha, arriba)),
+            ((derecha, arriba + trazo * 0.5), (derecha, medio - trazo * 0.5)),
+            ((derecha, medio + trazo * 0.5), (derecha, abajo - trazo * 0.5)),
+            ((izquierda, abajo), (derecha, abajo)),
+            ((izquierda, medio + trazo * 0.5), (izquierda, abajo - trazo * 0.5)),
+            ((izquierda, arriba + trazo * 0.5), (izquierda, medio - trazo * 0.5)),
+            ((izquierda, medio), (derecha, medio)),
+        ];
+        for (visible, (desde, hasta)) in segmentos[caracter.to_digit(10).unwrap_or_default() as usize].iter().zip(lineas) {
+            if *visible {
+                segmento(pixmap, &pintura, trazo, desde, hasta);
+            }
+        }
+    }
+}
+
+fn dibujar_circulo(pixmap: &mut tiny_skia::Pixmap, servicio: &str, valor: Option<f64>, usado: Option<f64>, frente: [u8; 3]) {
     let centro = LADO as f32 / 2.0;
     let radio = centro - 2.5;
     let trazo = tiny_skia::Stroke { width: 3.0, line_cap: tiny_skia::LineCap::Round, ..Default::default() };
@@ -64,9 +133,23 @@ pub fn dibujar(servicio: &str, valor: Option<f64>, usado: Option<f64>, claro: bo
             pixmap.stroke_path(&arco, &pintura, &trazo, tiny_skia::Transform::identity(), None);
         }
     }
-    let svg = if servicio == "Codex" { CODEX } else { CLAUDE };
+    let svg = match servicio {
+        "Codex" => CODEX,
+        "LUSE" => LUSE,
+        _ => CLAUDE,
+    };
     if let Some(logo) = dibujar_logo(svg, frente) {
         pixmap.draw_pixmap(8, 8, logo.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    }
+}
+
+pub fn dibujar(servicio: &str, valor: Option<f64>, usado: Option<f64>, claro: bool, circulo: bool) -> Image<'static> {
+    let mut pixmap = tiny_skia::Pixmap::new(LADO, LADO).expect("tamaño válido");
+    let frente = if claro { [32, 32, 32] } else { [240, 240, 240] };
+    if circulo || servicio == "LUSE" {
+        dibujar_circulo(&mut pixmap, servicio, valor, usado, frente);
+    } else {
+        dibujar_numero(&mut pixmap, valor, usado, frente);
     }
     let rgba = pixmap
         .pixels()

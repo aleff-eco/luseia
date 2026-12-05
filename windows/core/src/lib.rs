@@ -1,3 +1,4 @@
+pub mod avisos;
 pub mod cli;
 pub mod closego;
 pub mod ping;

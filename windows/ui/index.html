@@ -12,6 +12,7 @@
       <button id="volver" class="icono" hidden aria-label="Volver">
         <svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>
       </button>
+      <img id="logo-luse" class="logo-cabecera" alt="">
       <h1 id="titulo">LUSE</h1>
       <button id="refrescar" class="icono" aria-label="Actualizar">
         <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" /></svg>
@@ -35,9 +36,7 @@
           <button class="interruptor" id="closego" role="switch" aria-checked="false" aria-label="Close & Go"></button>
         </div>
         <div class="fila">
-          <span class="fila-icono">
-            <svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" /><path d="M8 6.5V9l1.6 1.2M6.5 1.5h3M8 1.5V4" /></svg>
-          </span>
+          <span class="fila-icono" id="icono-renovar"></span>
           <div class="fila-texto">
             <strong data-t="autoInicio">Fresh Start</strong>
             <small id="renovar-resumen">Arranca tu cuota antes de trabajar</small>
@@ -62,56 +61,111 @@
     </section>
 
     <section id="ajustes" class="pagina" hidden>
-      <h2 data-t="apariencia">Apariencia</h2>
-      <div class="ajuste">
-        <span data-t="mostrar">Mostrar</span>
-        <div class="segmentado" id="modo">
-          <button data-valor="usado" data-t="usado">Usado</button>
-          <button data-valor="libre" data-t="libre">Libre</button>
-        </div>
-      </div>
-      <div class="ajuste">
-        <span data-t="recursos">Recursos</span>
-        <div class="chips" id="metricas">
-          <button class="chip" data-metrica="cpu">CPU</button>
-          <button class="chip" data-metrica="ram">RAM</button>
-          <button class="chip" data-metrica="gpu">GPU</button>
-        </div>
-      </div>
-      <div class="ajuste">
-        <span data-t="inicioWindows">Iniciar con Windows</span>
-        <button class="interruptor" id="inicio" role="switch" aria-checked="false"></button>
+      <div class="segmentado pestanas" id="pestanas" role="tablist">
+        <button id="pestana-general" role="tab" aria-selected="true" aria-controls="panel-general" data-pestana="general" data-t="general">General</button>
+        <button id="pestana-fresh" role="tab" aria-selected="false" aria-controls="panel-fresh" data-pestana="fresh" data-t="autoInicio" tabindex="-1">Fresh Start</button>
+        <button id="pestana-avisos" role="tab" aria-selected="false" aria-controls="panel-avisos" data-pestana="avisos" data-t="avisos" tabindex="-1">Avisos</button>
       </div>
 
-      <h2 data-t="autoInicio">Fresh Start</h2>
-      <p class="nota" data-t="explicacion">Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.</p>
-      <div class="ajuste">
-        <span data-t="cuentas">Cuentas</span>
-        <div class="chips" id="cuentas"></div>
-      </div>
-      <div class="ajuste">
-        <span data-t="desde">Desde</span>
-        <select id="desde"></select>
-      </div>
-      <div class="ajuste">
-        <span data-t="hasta">Hasta</span>
-        <select id="hasta"></select>
-      </div>
-      <div class="ajuste">
-        <span data-t="dias">Días</span>
-        <div class="chips" id="dias"></div>
-      </div>
-      <div class="ajuste">
-        <span data-t="despertar">Despertar el equipo</span>
-        <button class="interruptor" id="despertar" role="switch" aria-checked="false"></button>
-      </div>
-      <p id="vista" class="nota numeros"></p>
-      <p id="historial" class="nota"></p>
+      <div class="panel-ajustes" id="panel-general" role="tabpanel" aria-labelledby="pestana-general">
+        <h2 data-t="servicios">Servicios</h2>
+        <div class="filas" id="servicios-config"></div>
 
-      <h2 data-t="restablecer">Restablecer</h2>
-      <div class="ajuste">
-        <p class="nota" id="restablecer-ayuda" data-t="restablecerAyuda">Si algo deja de funcionar, vuelve a empezar desde cero.</p>
-        <button class="chip" id="restablecer" data-t="restablecer">Restablecer</button>
+        <h2 data-t="apariencia">Apariencia</h2>
+        <div class="ajuste">
+          <span data-t="mostrar">Mostrar</span>
+          <div class="segmentado" id="modo">
+            <button data-valor="usado" data-t="usado">Usado</button>
+            <button data-valor="libre" data-t="libre">Libre</button>
+          </div>
+        </div>
+        <div class="ajuste">
+          <span data-t="panel">Panel</span>
+          <div class="segmentado" id="panel">
+            <button data-valor="numero" data-t="numero">Número</button>
+            <button data-valor="circulo" data-t="circulo">Círculo</button>
+          </div>
+        </div>
+        <div class="ajuste">
+          <span data-t="recursos">Recursos</span>
+          <div class="chips" id="metricas">
+            <button class="chip" data-metrica="cpu">CPU</button>
+            <button class="chip" data-metrica="ram">RAM</button>
+            <button class="chip" data-metrica="gpu">GPU</button>
+          </div>
+        </div>
+        <div class="ajuste">
+          <span data-t="inicioWindows">Iniciar con Windows</span>
+          <button class="interruptor" id="inicio" role="switch" aria-checked="false"></button>
+        </div>
+
+        <h2 data-t="restablecer">Restablecer</h2>
+        <div class="ajuste">
+          <p class="nota" id="restablecer-ayuda" data-t="restablecerAyuda">Si algo deja de funcionar, vuelve a empezar desde cero.</p>
+          <button class="chip" id="restablecer" data-t="restablecer">Restablecer</button>
+        </div>
+      </div>
+
+      <div class="panel-ajustes" id="panel-fresh" role="tabpanel" aria-labelledby="pestana-fresh" hidden>
+        <div class="ajuste">
+          <strong data-t="autoInicio">Fresh Start</strong>
+          <button class="interruptor" id="renovar-config" role="switch" aria-checked="false" aria-label="Fresh Start"></button>
+        </div>
+        <p class="nota" data-t="explicacion">Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.</p>
+        <div class="ajuste">
+          <span data-t="cuentas">Cuentas</span>
+          <div class="chips" id="cuentas"></div>
+        </div>
+        <div class="ajuste">
+          <span data-t="desde">Desde</span>
+          <select id="desde"></select>
+        </div>
+        <div class="ajuste">
+          <span data-t="hasta">Hasta</span>
+          <select id="hasta"></select>
+        </div>
+        <div class="ajuste">
+          <span data-t="dias">Días</span>
+          <div class="chips" id="dias"></div>
+        </div>
+        <div class="ajuste">
+          <span data-t="despertar">Despertar el equipo</span>
+          <button class="interruptor" id="despertar" role="switch" aria-checked="false"></button>
+        </div>
+        <p id="vista" class="nota numeros"></p>
+        <p id="historial" class="nota"></p>
+      </div>
+
+      <div class="panel-ajustes" id="panel-avisos" role="tabpanel" aria-labelledby="pestana-avisos" hidden>
+        <div class="fila">
+          <span class="fila-icono" id="icono-avisos">
+            <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
+          </span>
+          <div class="fila-texto">
+            <strong data-t="avisosCelular">Avisos al celular</strong>
+            <small data-t="avisosNtfy">Con la app gratuita ntfy</small>
+          </div>
+          <button class="interruptor" id="avisos" role="switch" aria-checked="false" aria-label="Avisos al celular"></button>
+        </div>
+        <div id="avisos-detalle" class="avisos-detalle" hidden>
+          <div class="ajuste">
+            <span data-t="tema">Tema</span>
+            <div class="tema-acciones">
+              <code id="tema"></code>
+              <button class="chip" id="copiar-tema" data-t="copiar">Copiar</button>
+              <button class="chip" id="probar-avisos" data-t="probar">Probar</button>
+            </div>
+          </div>
+          <p class="nota" data-t="notaNtfy">Instala ntfy en tu celular y suscríbete a este tema.</p>
+          <div class="ajuste">
+            <span data-t="avisarAl">Avisar al</span>
+            <div class="chips" id="umbrales"></div>
+          </div>
+          <div class="ajuste">
+            <span data-t="avisarDe">Avisar de</span>
+            <div class="chips eventos" id="eventos"></div>
+          </div>
+        </div>
       </div>
     </section>
   </main>

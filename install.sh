@@ -90,7 +90,9 @@ servidor() {
 if [ "${1:-}" = "--desinstalar" ]; then
   [ -x "$BIN/close-go" ] && "$BIN/close-go" off >/dev/null || true
   [ -x "$BIN/ai-uso" ] && "$BIN/ai-uso" --renovar-config '{"activo": false}' >/dev/null || true
-  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/luse-renovar.{service,timer} "${XDG_CONFIG_HOME:-$HOME/.config}/luse/renovar.json"
+  [ -x "$BIN/ai-uso" ] && "$BIN/ai-uso" --avisos-config '{"activo": false}' >/dev/null || true
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/luse-renovar.{service,timer} \
+    "${XDG_CONFIG_HOME:-$HOME/.config}"/luse/{renovar,avisos,servicios}.json "$DATOS/icons/hicolor/scalable/apps/luse.svg"
   systemctl --user daemon-reload 2>/dev/null || true
   statusline off || true
   command -v kpackagetool6 >/dev/null && kpackagetool6 -t Plasma/Applet -r com.aleffeco.aiuso 2>/dev/null || true
@@ -104,6 +106,7 @@ mkdir -p "$BIN" "$DATOS/ai-uso/iconos"
 install -m 755 "$R/ai-uso" "$BIN/ai-uso"
 install -m 755 "$R/close-go" "$BIN/close-go"
 cp "$R"/iconos/*.svg "$DATOS/ai-uso/iconos/"
+install -Dm 644 "$R/iconos/luse.svg" "$DATOS/icons/hicolor/scalable/apps/luse.svg"
 statusline on || true
 "$BIN/ai-uso" --renovar-config '{}' >/dev/null || true
 echo "ai-uso → $("$BIN/ai-uso" || echo –)"

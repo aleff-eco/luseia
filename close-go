@@ -89,6 +89,10 @@ bateria() {
   if [ "$descargando" = 1 ] && [ "$total" -gt 0 ]; then echo $((ahora * 100 / total)); else echo 100; fi
 }
 
+avisar() {
+  [ -x "${YO%/*}/ai-uso" ] && "${YO%/*}/ai-uso" --avisar "$1" >/dev/null 2>&1 &
+}
+
 case "${1:-estado}" in
   on)
     activo && { echo activo; exit 0; }
@@ -109,9 +113,10 @@ case "${1:-estado}" in
       echo $! > "$PID"
     fi
     sleep 1
-    if activo; then echo activo; else echo "$NO_ACTIVA" >&2; exit 1; fi ;;
+    if activo; then echo activo; avisar closego-on; else echo "$NO_ACTIVA" >&2; exit 1; fi ;;
   off)
     if activo; then
+      avisar closego-off
       if con_systemd; then systemctl --user stop "$UNIDAD"
       else kill -- "-$(cat "$PID")" 2>/dev/null || kill "$(cat "$PID")" 2>/dev/null || true; fi
     fi
