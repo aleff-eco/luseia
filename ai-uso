@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import fcntl, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, time, urllib.error, urllib.request
+import base64, fcntl, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -7,11 +7,13 @@ HOME = os.path.expanduser("~")
 CACHE = os.path.join(HOME, ".cache", "ai-uso.json")
 LOCAL = os.path.join(HOME, ".cache", "ai-uso-claude-code.json")
 INTERVALO, INTERVALO_FORZADO, LOCAL_VIGENTE, VIEJO = 300, 60, 600, 900
-CLAUDE_AUTH = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), ".credentials.json")
-CODEX_AUTH = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"), "auth.json")
+CARPETA = {"Claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"),
+           "Codex": os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")}
+VARIABLE = {"Claude": "CLAUDE_CONFIG_DIR", "Codex": "CODEX_HOME"}
 XDG_CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 RENOVAR = os.path.join(XDG_CONFIG, "luse", "renovar.json")
 SERVICIOS = os.path.join(XDG_CONFIG, "luse", "servicios.json")
+CUENTAS = os.path.join(XDG_CONFIG, "luse", "cuentas.json")
 AVISOS = os.path.join(XDG_CONFIG, "luse", "avisos.json")
 AVISOS_ESTADO = os.path.join(HOME, ".cache", "luse", "avisos.json")
 ESTADO = os.path.join(HOME, ".cache", "ai-uso-renovar.json")
@@ -23,7 +25,7 @@ AUTOSTART = os.path.join(XDG_CONFIG, "autostart", "luse-renovar.desktop")
 MARCA_CRON = "# luse-renovar"
 DIAS = "LMXJVSD"
 MARGEN, VENTANA, HISTORIAL = 60, 5 * 3600, 20
-BASE = {"activo": False, "cuentas": {"Claude": True, "Codex": False}, "elegidas": False, "desde": 6, "hasta": 24,
+BASE = {"activo": False, "cuentas": {}, "elegidas": False, "desde": 6, "hasta": 24,
         "dias": [0, 1, 2, 3, 4], "rutas": {}}
 CLI = {"Claude": "claude", "Codex": "codex"}
 EVENTOS = ("estado", "fresh", "fallo", "uso", "listo", "sesion")
@@ -48,7 +50,8 @@ T = TEXTOS["es" if IDIOMA.startswith("es") else "en"]
 
 def leer(ruta, *claves):
     try:
-        d = json.load(open(ruta))
+        with open(ruta) as f:
+            d = json.load(f)
         for c in claves:
             d = d[c]
         return d or None
@@ -68,8 +71,8 @@ def get(url, headers):
         return json.load(r)
 
 
-def claude():
-    o = leer(CLAUDE_AUTH, "claudeAiOauth")
+def claude(c):
+    o = leer(auth(c), "claudeAiOauth")
     d = get("https://api.anthropic.com/api/oauth/usage",
             {"Authorization": f"Bearer {o['accessToken']}", "anthropic-beta": "oauth-2025-04-20"})
     s, w = d.get("five_hour") or {}, d.get("seven_day") or {}
@@ -78,8 +81,8 @@ def claude():
             "reinicio_semana": iso(w["resets_at"]) if w.get("resets_at") else None}
 
 
-def codex():
-    t = leer(CODEX_AUTH, "tokens")
+def codex(c):
+    t = leer(auth(c), "tokens")
     h = {"Authorization": f"Bearer {t['access_token']}"}
     if t.get("account_id"):
         h["ChatGPT-Account-Id"] = t["account_id"]
@@ -104,16 +107,16 @@ def guardar(ruta, datos):
     os.replace(tmp, ruta)
 
 
-def recibir(rl, transcript):
+def recibir(rl, transcript, ruta=LOCAL):
     if not (rl.get("five_hour") or rl.get("seven_day")):
         return
     try:
         visto = min(time.time(), os.path.getmtime(transcript))
     except (TypeError, OSError):
         visto = time.time()
-    with open(LOCAL + ".lock", "a") as candado:
+    with open(ruta + ".lock", "a") as candado:
         fcntl.flock(candado, fcntl.LOCK_EX)
-        d = leer(LOCAL) or {}
+        d = leer(ruta) or {}
         nuevo = dict(d)
         for k, r, v in (("sesion", "reinicio", "five_hour"), ("semana", "reinicio_semana", "seven_day")):
             w = rl.get(v)
@@ -125,7 +128,7 @@ def recibir(rl, transcript):
             nuevo[k], nuevo[r] = w["used_percentage"], reinicio
             nuevo["actualizado"] = max(visto, d.get("actualizado", 0))
         if nuevo != d:
-            guardar(LOCAL, nuevo)
+            guardar(ruta, nuevo)
 
 
 def statusline():
@@ -135,7 +138,9 @@ def statusline():
     except ValueError:
         j = None
     try:
-        recibir(j.get("rate_limits") or {}, j.get("transcript_path"))
+        carpeta = os.path.realpath(os.environ.get("CLAUDE_CONFIG_DIR") or CARPETA["Claude"])
+        c = next((c for c in lista_cuentas() if os.path.realpath(c["dir"]) == carpeta), None)
+        recibir(j.get("rate_limits") or {}, j.get("transcript_path"), local_de(c["id"] if c else "Claude"))
     except Exception:
         pass
     if "--" in sys.argv:
@@ -201,35 +206,235 @@ def fecha(ts):
 
 def config():
     cfg = {**BASE, **(leer(RENOVAR) or {})}
+    lista = lista_cuentas()
     if cfg["elegidas"]:
-        cfg["cuentas"] = {**BASE["cuentas"], **cfg["cuentas"]}
+        cfg["cuentas"] = {c["id"]: bool(cfg["cuentas"].get(c["id"])) for c in lista}
     else:
-        cfg["cuentas"] = {n: activa(n) and sesion_iniciada(n) for n in CLI}
-        if not any(cfg["cuentas"].values()):
-            cfg["cuentas"] = dict(BASE["cuentas"])
+        cfg["cuentas"] = {c["id"]: c["activa"] and sesion_iniciada(c) for c in lista}
     return cfg
 
 
-def activa(nombre):
-    return (leer(SERVICIOS) or {}).get(nombre) is not False
+def auth(c):
+    return os.path.join(c["dir"], ".credentials.json" if c["servicio"] == "Claude" else "auth.json")
 
 
-def servicios(cambios):
-    actual = {n: activa(n) for n in CLI}
-    nuevo = {**actual, **{n: v for n, v in cambios.items() if n in CLI and isinstance(v, bool)}}
-    if any(nuevo.values()) and nuevo != actual:
-        guardar(SERVICIOS, nuevo)
+def sesion_iniciada(c):
+    if c["servicio"] == "Claude":
+        return bool(leer(auth(c), "claudeAiOauth", "accessToken"))
+    return bool(leer(auth(c), "tokens", "access_token"))
+
+
+def predeterminada(c):
+    return os.path.realpath(c["dir"]) == os.path.realpath(CARPETA[c["servicio"]])
+
+
+def local_de(cid):
+    return LOCAL if cid == "Claude" else os.path.join(HOME, ".cache", f"ai-uso-claude-code-{cid}.json")
+
+
+def lista_cuentas():
+    guardada = leer(CUENTAS)
+    lista = [c for c in guardada if isinstance(c, dict) and c.get("servicio") in CLI] if isinstance(guardada, list) else None
+    cambio = lista is None
+    if lista is None:
+        previos, lista = leer(SERVICIOS) or {}, []
+        for servicio in CLI:
+            sufijo = ".claude-" if servicio == "Claude" else ".codex-"
+            for carpeta in sorted(os.path.join(HOME, n) for n in os.listdir(HOME) if n.startswith(sufijo)):
+                c = {"id": f"{servicio}-{os.path.basename(carpeta)[len(sufijo):]}", "servicio": servicio,
+                     "dir": carpeta, "activa": True}
+                if os.path.isdir(carpeta) and sesion_iniciada(c):
+                    lista.append(c)
+        lista = [{**c, "activa": previos.get(c["servicio"]) is not False} for c in lista]
+    for servicio in CLI:
+        c = {"id": servicio, "servicio": servicio, "dir": CARPETA[servicio], "activa": True}
+        if not any(x["id"] == servicio for x in lista) and sesion_iniciada(c):
+            lista.insert(sum(x["servicio"] == "Claude" for x in lista) if servicio == "Codex" else 0,
+                         {**c, "activa": (leer(SERVICIOS) or {}).get(servicio) is not False})
+            cambio = True
+    if cambio:
+        guardar(CUENTAS, lista)
+        try:
+            os.remove(SERVICIOS)
+        except OSError:
+            pass
+    return lista
+
+
+def cuenta(cid):
+    return next((c for c in lista_cuentas() if c["id"] == cid), None)
+
+
+def identidad(c):
+    nombre = correo = plan = None
+    if c["servicio"] == "Claude":
+        ruta = os.path.join(HOME, ".claude.json") if c["dir"] == os.path.join(HOME, ".claude") \
+            else os.path.join(c["dir"], ".claude.json")
+        o = leer(ruta, "oauthAccount") or {}
+        nombre, correo = o.get("displayName") or o.get("fullName"), o.get("emailAddress")
+        nivel = str(o.get("organizationRateLimitTier") or "").lower()
+        plan = "Max" if "max" in nivel else "Pro" if "pro" in nivel else None
+    else:
+        partes = (leer(auth(c), "tokens", "id_token") or "").split(".")
+        try:
+            j = json.loads(base64.urlsafe_b64decode(partes[1] + "=" * (-len(partes[1]) % 4))) if len(partes) == 3 else {}
+        except ValueError:
+            j = {}
+        nombre, correo = j.get("name"), j.get("email")
+        plan = ((j.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type") or "").capitalize() or None
+    palabras = [p for p in (nombre or "").split() if p[:1].isalnum()]
+    letras = "".join(p[0] for p in palabras[:2]) if len(palabras) > 1 else \
+        re.sub(r"[^A-Za-z0-9]", "", palabras[0] if palabras else (correo or "").split("@")[0])[:2]
+    return {"nombre": nombre or correo or c["id"], "iniciales": letras.upper() or c["id"][-2:], "plan": plan}
+
+
+def cuentas_info():
+    lista, cfg = lista_cuentas(), {"rutas": (leer(RENOVAR) or {}).get("rutas") or {}}
+    info, vistas = {}, {}
+    for c in lista:
+        i = identidad(c)
+        clave = (c["servicio"], i["iniciales"])
+        vistas[clave] = vistas.get(clave, 0) + 1
+        if vistas[clave] > 1:
+            i["iniciales"] += str(vistas[clave])
+        info[c["id"]] = {"servicio": c["servicio"], **i, "sesion": sesion_iniciada(c), "cli": bool(binario(c["servicio"], cfg)),
+                         "activa": c.get("activa", True), "predeterminada": predeterminada(c)}
+    for c in info.values():
+        c["multiple"] = sum(x["servicio"] == c["servicio"] and x["activa"] for x in info.values()) > 1
+        c["etiqueta"] = f"{c['servicio']} · {c['iniciales']}" if c["multiple"] else c["servicio"]
+    return info
+
+
+def activar_cuentas(cambios):
+    lista = lista_cuentas()
+    nuevo = [{**c, "activa": cambios[c["id"]]} if isinstance(cambios.get(c["id"]), bool) else c for c in lista]
+    if any(c["activa"] for c in nuevo) and nuevo != lista:
+        guardar(CUENTAS, nuevo)
         if config()["activo"]:
             activar(True)
-    return cuentas()
+    return cuentas_info()
+
+
+def entorno_cuenta(c, ruta=None):
+    env = entorno_cli(ruta) if ruta else dict(os.environ)
+    env.pop(VARIABLE[c["servicio"]], None)
+    if not predeterminada(c):
+        env[VARIABLE[c["servicio"]]] = c["dir"]
+    return env
+
+
+def olvidar(*ids):
+    cache, estado, cfg = leer(CACHE) or {}, leer(ESTADO) or {}, leer(RENOVAR) or {}
+    for cid in ids:
+        cache.pop(cid, None)
+        estado.pop(cid, None)
+        try:
+            os.remove(local_de(cid))
+        except OSError:
+            pass
+    guardar(CACHE, cache)
+    guardar(ESTADO, estado)
+    return cfg
+
+
+def agregar_cuenta(servicio, abrir=True):
+    if servicio not in CLI:
+        return {"ok": False, "mensaje": tx("Servicio desconocido", "Unknown service")}
+    lista, n = lista_cuentas(), 2
+    base = os.path.join(HOME, ".claude-" if servicio == "Claude" else ".codex-")
+    while os.path.exists(f"{base}{n}") or any(c["id"] == f"{servicio}-{n}" for c in lista):
+        n += 1
+    c = {"id": f"{servicio}-{n}", "servicio": servicio, "dir": f"{base}{n}", "activa": True, "creada": True}
+    if not any(predeterminada(x) and x["servicio"] == servicio for x in lista) and not sesion_iniciada(
+            {**c, "dir": CARPETA[servicio]}):
+        c = {"id": servicio, "servicio": servicio, "dir": CARPETA[servicio], "activa": True}
+    os.makedirs(c["dir"], mode=0o700, exist_ok=True)
+    if not any(x["id"] == c["id"] for x in lista):
+        guardar(CUENTAS, lista + [c])
+    return {**(iniciar_sesion(c["id"]) if abrir else {"ok": True}), "id": c["id"]}
+
+
+def eliminar_cuenta(cid):
+    c = cuenta(cid)
+    if not c:
+        return {"ok": False, "mensaje": tx("Esa cuenta no existe", "That account does not exist")}
+    ruta = binario(c["servicio"], config())
+    if ruta:
+        try:
+            subprocess.run([ruta, *(["auth", "logout"] if c["servicio"] == "Claude" else ["logout"])],
+                           env=entorno_cuenta(c, ruta), stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if sesion_iniciada(c):
+        try:
+            os.remove(auth(c))
+        except OSError:
+            pass
+    if c.get("creada") and not predeterminada(c):
+        shutil.rmtree(c["dir"], ignore_errors=True)
+    guardar(CUENTAS, [x for x in lista_cuentas() if x["id"] != cid])
+    cfg = olvidar(cid)
+    if cid in (cfg.get("cuentas") or {}):
+        del cfg["cuentas"][cid]
+        guardar(RENOVAR, cfg)
+    return {"ok": True, "cuentas": cuentas_info()}
+
+
+def en_uso(servicio):
+    r = subprocess.run(["pgrep", "-x", CLI[servicio]], capture_output=True) if shutil.which("pgrep") else None
+    return bool(r and r.returncode == 0)
+
+
+def intercambiar(a, b):
+    tmp = a + ".luse-tmp"
+    existe_a, existe_b = os.path.exists(a), os.path.exists(b)
+    if existe_a:
+        os.replace(a, tmp)
+    if existe_b:
+        os.replace(b, a)
+    if existe_a:
+        os.replace(tmp, b)
+
+
+def usar_cuenta(cid):
+    c = cuenta(cid)
+    base = next((x for x in lista_cuentas() if c and x["servicio"] == c["servicio"] and predeterminada(x)), None)
+    if not c or not base or c["id"] == base["id"]:
+        return {"ok": False, "mensaje": tx("Esa cuenta ya es la principal", "That account is already the main one")}
+    if en_uso(c["servicio"]):
+        return {"ok": False, "mensaje": tx(f"Cierra {c['servicio']} antes de cambiar de cuenta",
+                                           f"Close {c['servicio']} before switching accounts")}
+    intercambiar(auth(base), auth(c))
+    if c["servicio"] == "Claude":
+        rutas = [os.path.join(HOME, ".claude.json") if x["dir"] == os.path.join(HOME, ".claude")
+                 else os.path.join(x["dir"], ".claude.json") for x in (base, c)]
+        datos = [leer(r) or {} for r in rutas]
+        cuentas_oauth = [d.get("oauthAccount") for d in datos]
+        for r, d, o in zip(rutas, datos, reversed(cuentas_oauth)):
+            if o is None:
+                d.pop("oauthAccount", None)
+            else:
+                d["oauthAccount"] = o
+            guardar(r, d)
+    lista = lista_cuentas()
+    activas = {x["id"]: x.get("activa", True) for x in lista}
+    guardar(CUENTAS, [{**x, "activa": activas[c["id"] if x["id"] == base["id"] else base["id"]]}
+                      if x["id"] in (base["id"], c["id"]) else x for x in lista])
+    cfg = olvidar(base["id"], c["id"])
+    elegidas = cfg.get("cuentas") or {}
+    if base["id"] in elegidas or c["id"] in elegidas:
+        elegidas[base["id"]], elegidas[c["id"]] = elegidas.get(c["id"], False), elegidas.get(base["id"], False)
+        guardar(RENOVAR, cfg)
+    return {"ok": True, "cuentas": cuentas_info()}
 
 
 def validar(cambios, cfg):
     cfg = {**cfg, "cuentas": dict(cfg["cuentas"])}
     if isinstance(cambios.get("activo"), bool):
         cfg["activo"] = cambios["activo"]
+    ids = {c["id"] for c in lista_cuentas()}
     for nombre, v in (cambios.get("cuentas") or {}).items():
-        if nombre in CLI and isinstance(v, bool):
+        if nombre in ids and isinstance(v, bool):
             cfg["cuentas"][nombre] = v
             cfg["elegidas"] = True
     desde, hasta = cambios.get("desde", cfg["desde"]), cambios.get("hasta", cfg["hasta"])
@@ -248,12 +453,6 @@ def binario(nombre, cfg):
     return shutil.which(CLI[nombre], path=os.pathsep.join([os.environ.get("PATH", "")] + RUTAS_EXTRA))
 
 
-def sesion_iniciada(nombre):
-    if nombre == "Claude":
-        return bool(leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken"))
-    return bool(leer(CODEX_AUTH, "tokens", "access_token"))
-
-
 def eventos(salida):
     for linea in salida.splitlines():
         try:
@@ -262,7 +461,7 @@ def eventos(salida):
             continue
 
 
-def resultado_claude(r):
+def resultado_claude(r, local=LOCAL):
     res = {"ok": False}
     for ev in eventos(r.stdout):
         if ev.get("type") == "rate_limit_event":
@@ -273,7 +472,7 @@ def resultado_claude(r):
             rl = {k: {"used_percentage": round(x["utilization"] * 100, 1), "resets_at": x.get("resetsAt")}
                   for k, x in (("five_hour", s), ("seven_day", w)) if x.get("utilization") is not None}
             try:
-                recibir(rl, None)
+                recibir(rl, None, local)
             except Exception:
                 pass
         elif ev.get("type") == "result":
@@ -299,12 +498,13 @@ def resultado_codex(r):
     return res
 
 
-def ping(nombre, cfg):
+def ping(c, cfg):
+    nombre = c["servicio"]
     ruta = binario(nombre, cfg)
     if not ruta:
         return {"ok": False, "error": f"{CLI[nombre]} no encontrado"}
     os.makedirs(PING, exist_ok=True)
-    env = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(ruta), os.environ.get("PATH", "")] + RUTAS_EXTRA)}
+    env = entorno_cuenta(c, ruta)
     if nombre == "Claude":
         env.update(MAX_THINKING_TOKENS="0", CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
         cmd = [ruta, "-p", "Di ok", "--model", "haiku", "--effort", "low", "--setting-sources", "project",
@@ -322,7 +522,7 @@ def ping(nombre, cfg):
         r = subprocess.run(cmd, cwd=PING, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"ok": False, "error": type(e).__name__}
-    res = resultado_claude(r) if nombre == "Claude" else resultado_codex(r)
+    res = resultado_claude(r, local_de(c["id"])) if nombre == "Claude" else resultado_codex(r)
     if not res["ok"] and not res.get("error"):
         res["error"] = (r.stderr.strip().splitlines() or ["error"])[-1][:200]
     return res
@@ -353,15 +553,18 @@ def renovar():
         estado = leer(ESTADO) or {}
         datos = consultar(red=False)
         proximos, avisos = [], []
-        for nombre in CLI:
-            if not (cfg["activo"] and cfg["cuentas"].get(nombre) and activa(nombre) and sesion_iniciada(nombre)):
+        info = cuentas_info()
+        for c in lista_cuentas():
+            nombre = c["id"]
+            if not (cfg["activo"] and cfg["cuentas"].get(nombre) and c.get("activa", True) and sesion_iniciada(c)):
                 continue
             e = estado.setdefault(nombre, {})
             t = momento(cfg, datos.get(nombre, {}), e, time.time())
             if t is not None and t <= time.time():
-                fallos, res = e.get("fallos", 0), ping(nombre, cfg)
+                fallos, res = e.get("fallos", 0), ping(c, cfg)
                 anotar(estado, nombre, res, time.time())
-                avisos += con_estado_avisos(lambda ea: avisos_ping(nombre, res, fallos, t, cfg, time.time(), ea))
+                etiqueta = info[nombre]["etiqueta"]
+                avisos += con_estado_avisos(lambda ea: avisos_ping(etiqueta, res, fallos, t, cfg, time.time(), ea))
                 t = momento(cfg, datos.get(nombre, {}), e, time.time())
             if t is not None:
                 proximos.append(t)
@@ -583,10 +786,11 @@ def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
     avisos = []
     for nombre, d in datos.items():
         p = prev.get(nombre) or {}
+        etiqueta = d.get("etiqueta", nombre)
         vencida = d.get("codigo") in (401, 403) and d.get("fallo", 0) > d.get("actualizado", 0)
         marcas = estado.setdefault("sesion", {})
         if vencida and not marcas.get(nombre):
-            avisos.append(("sesion", aviso((f"Sesión vencida · {nombre}", f"Session expired · {nombre}"),
+            avisos.append(("sesion", aviso((f"Sesión vencida · {etiqueta}", f"Session expired · {etiqueta}"),
                                            ("Inicia sesión de nuevo para ver tu uso y seguir con Fresh Start.",
                                             "Sign in again to see your usage and keep Fresh Start working."), 4, "key")))
         marcas[nombre] = vencida
@@ -604,15 +808,15 @@ def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
             if previo is None or actual <= base:
                 continue
             if clave == "uso":
-                titulo = tx(f"{nombre} llegó al límite", f"{nombre} hit its limit") if actual >= 100 \
-                    else tx(f"{nombre} al {actual} %", f"{nombre} at {actual}%")
+                titulo = tx(f"{etiqueta} llegó al límite", f"{etiqueta} hit its limit") if actual >= 100 \
+                    else tx(f"{etiqueta} al {actual} %", f"{etiqueta} at {actual}%")
                 avisos.append(("uso", aviso((titulo,) * 2,
                                             (f"Sesión al {actual} %. Se reinicia a las {hm(r)}.", f"Session at {actual}%. Resets at {hm(r)}."),
                                             5 if actual >= 100 else 4 if actual >= 95 else 3,
                                             "rotating_light" if actual >= 100 else "chart_with_upwards_trend")))
             else:
                 cuando_ = datetime.fromtimestamp(r).strftime("%a %H:%M")
-                avisos.append(("uso", aviso((f"{nombre}: semana al {actual} %", f"{nombre}: week at {actual}%"),
+                avisos.append(("uso", aviso((f"{etiqueta}: semana al {actual} %", f"{etiqueta}: week at {actual}%"),
                                             (f"Se reinicia el {cuando_}.", f"Resets {cuando_}."), 4, "calendar")))
 
         listos = estado.setdefault("listo", {})
@@ -621,7 +825,7 @@ def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
                 continue
             listos[nombre] = r
             if not lo_inicia_fresh(nombre, r, fresh):
-                avisos.append(("listo", aviso((f"Tu refresco está listo · {nombre}", f"Your refresh is ready · {nombre}"),
+                avisos.append(("listo", aviso((f"Tu refresco está listo · {etiqueta}", f"Your refresh is ready · {etiqueta}"),
                                              ("Tu ventana de 5 horas se reinició: vuelves a tener el 100 %.",
                                               "Your 5-hour window reset: you're back to 100%."), 3, "sparkles")))
     return avisos
@@ -690,23 +894,178 @@ def comando_avisos(args):
     return 0
 
 
-def comando_servicios(args):
-    es = IDIOMA.startswith("es")
-    pares = list(zip(args[::2], [a.lower() for a in args[1::2]]))
-    if len(args) % 2 or any(n.capitalize() not in CLI or v not in ("on", "off") for n, v in pares):
-        print("Uso: ai-uso servicios [claude|codex on|off]..." if es
-              else "Usage: ai-uso services [claude|codex on|off]...", file=sys.stderr)
-        return 2
-    cambios = {n.capitalize(): v == "on" for n, v in pares}
-    estado = servicios(cambios)
-    for nombre, c in estado.items():
-        print(f"{nombre}: " + ("activo" if c["activa"] else "desactivado") if es
-              else f"{nombre}: " + ("on" if c["activa"] else "off"))
-    if any(estado[n]["activa"] != v for n, v in cambios.items()):
-        print("Debe quedar al menos un servicio activo" if es else "At least one service must stay on", file=sys.stderr)
-        return 1
-    return 0
+def comando_cuentas(args):
+    accion, cid = (args + [None, None])[:2]
+    if accion in (None, "lista", "list"):
+        info = cuentas_info()
+        if not info:
+            print(tx("Sin cuentas. Añade una con: ai-uso cuentas agregar claude",
+                     "No accounts. Add one with: ai-uso cuentas agregar claude"))
+        for i, c in info.items():
+            marcas = [tx("principal", "main")] if c["predeterminada"] else []
+            marcas += [] if c["activa"] else [tx("desactivada", "off")]
+            marcas += [] if c["sesion"] else [tx("sin sesión", "signed out")]
+            print(f"{i:<12} {c['iniciales']:<4} {c['nombre']}" + (f" · {c['plan']}" if c["plan"] else "")
+                  + (f"  ({', '.join(marcas)})" if marcas else ""))
+        return 0
+    if accion in ("agregar", "add") and cid and cid.capitalize() in CLI:
+        r = agregar_cuenta(cid.capitalize(), abrir=False)
+        return comando_login([r["id"]]) if r.get("ok") else (print(r["mensaje"], file=sys.stderr) or 1)
+    if accion == "login" and cid:
+        return comando_login([cid])
+    acciones = {"eliminar": eliminar_cuenta, "remove": eliminar_cuenta, "usar": usar_cuenta, "use": usar_cuenta,
+                "on": lambda i: {"ok": True, "cuentas": activar_cuentas({i: True})},
+                "off": lambda i: {"ok": activar_cuentas({i: False})[i]["activa"] is False,
+                                  "mensaje": tx("Debe quedar al menos una cuenta activa", "At least one account must stay on")}}
+    if accion in acciones and cid and cuenta(cid):
+        r = acciones[accion](cid)
+        if not r.get("ok"):
+            print(r.get("mensaje"), file=sys.stderr)
+            return 1
+        return comando_cuentas([])
+    print(tx("Uso: ai-uso cuentas [agregar claude|codex] [login|usar|eliminar|on|off <id>]",
+             "Usage: ai-uso cuentas [agregar claude|codex] [login|usar|eliminar|on|off <id>]"), file=sys.stderr)
+    return 2
 
+
+GF = [0] * 512
+_x = 1
+for _i in range(255):
+    GF[_i] = GF[_i + 255] = _x
+    _x = (_x << 1) ^ (0x11D if _x & 0x80 else 0)
+LOG = {GF[_i]: _i for _i in range(255)}
+QR_ECC = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28,
+          30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]
+QR_BLOQUES = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16,
+              17, 18, 19, 19, 20, 21, 22, 24, 25]
+
+
+def gf(a, b):
+    return GF[LOG[a] + LOG[b]] if a and b else 0
+
+
+def qr_modulos(v):
+    r = (16 * v + 128) * v + 64
+    if v >= 2:
+        n = v // 7 + 2
+        r -= (25 * n - 10) * n - 55
+        if v >= 7:
+            r -= 36
+    return r
+
+
+def qr(texto):
+    datos = texto.encode()
+    for v in range(1, 41):
+        capacidad = qr_modulos(v) // 8 - QR_ECC[v] * QR_BLOQUES[v]
+        if 4 + (8 if v < 10 else 16) + 8 * len(datos) <= capacidad * 8:
+            break
+    else:
+        return None
+    bits = [0, 1, 0, 0] + [(len(datos) >> i) & 1 for i in reversed(range(8 if v < 10 else 16))]
+    bits += [(b >> i) & 1 for b in datos for i in reversed(range(8))]
+    bits += [0] * min(4, capacidad * 8 - len(bits))
+    bits += [0] * (-len(bits) % 8)
+    palabras = [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)]
+    palabras += [(0xEC, 0x11)[i % 2] for i in range(capacidad - len(palabras))]
+    grado = QR_ECC[v]
+    divisor, raiz = [0] * (grado - 1) + [1], 1
+    for _ in range(grado):
+        for j in range(grado):
+            divisor[j] = gf(divisor[j], raiz) ^ (divisor[j + 1] if j + 1 < grado else 0)
+        raiz = gf(raiz, 2)
+    total, nb = qr_modulos(v) // 8, QR_BLOQUES[v]
+    cortos, largo_corto = nb - total % nb, total // nb
+    bloques, k = [], 0
+    for i in range(nb):
+        dato = palabras[k:k + largo_corto - grado + (0 if i < cortos else 1)]
+        k += len(dato)
+        resto = [0] * grado
+        for b in dato:
+            f = b ^ resto.pop(0)
+            resto.append(0)
+            resto = [r ^ gf(d, f) for r, d in zip(resto, divisor)]
+        bloques.append(dato + ([0] if i < cortos else []) + resto)
+    final = [b[i] for i in range(len(bloques[0])) for j, b in enumerate(bloques)
+             if i != largo_corto - grado or j >= cortos]
+    n = 17 + 4 * v
+    m = [[False] * n for _ in range(n)]
+    fijo = [[False] * n for _ in range(n)]
+
+    def poner(x, y, oscuro):
+        m[y][x], fijo[y][x] = oscuro, True
+    for i in range(n):
+        poner(6, i, i % 2 == 0)
+        poner(i, 6, i % 2 == 0)
+    for cx, cy in ((3, 3), (n - 4, 3), (3, n - 4)):
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                if 0 <= cx + dx < n and 0 <= cy + dy < n:
+                    poner(cx + dx, cy + dy, max(abs(dx), abs(dy)) not in (2, 4))
+    if v > 1:
+        na = v // 7 + 2
+        paso = 26 if v == 32 else (v * 4 + na * 2 + 1) // (na * 2 - 2) * 2
+        pos = [6] + sorted(n - 7 - i * paso for i in range(na - 1))
+        for i, x in enumerate(pos):
+            for j, y in enumerate(pos):
+                if (i, j) not in ((0, 0), (0, na - 1), (na - 1, 0)):
+                    for dy in range(-2, 3):
+                        for dx in range(-2, 3):
+                            poner(x + dx, y + dy, max(abs(dx), abs(dy)) != 1)
+    formato = 1 << 3
+    resto = formato
+    for _ in range(10):
+        resto = (resto << 1) ^ ((resto >> 9) * 0x537)
+    formato = (formato << 10 | resto) ^ 0x5412
+    bit = [(formato >> i) & 1 == 1 for i in range(15)]
+    for i in range(6):
+        poner(8, i, bit[i])
+    poner(8, 7, bit[6])
+    poner(8, 8, bit[7])
+    poner(7, 8, bit[8])
+    for i in range(9, 15):
+        poner(14 - i, 8, bit[i])
+    for i in range(8):
+        poner(n - 1 - i, 8, bit[i])
+    for i in range(8, 15):
+        poner(8, n - 15 + i, bit[i])
+    poner(8, n - 8, True)
+    if v >= 7:
+        resto = v
+        for _ in range(12):
+            resto = (resto << 1) ^ ((resto >> 11) * 0x1F25)
+        version = v << 12 | resto
+        for i in range(18):
+            a, b = n - 11 + i % 3, i // 3
+            poner(a, b, (version >> i) & 1 == 1)
+            poner(b, a, (version >> i) & 1 == 1)
+    flujo = [(b >> (7 - i)) & 1 for b in final for i in range(8)]
+    k, derecha = 0, n - 1
+    while derecha >= 1:
+        if derecha == 6:
+            derecha = 5
+        for vertical in range(n):
+            for j in range(2):
+                x = derecha - j
+                y = n - 1 - vertical if (derecha + 1) & 2 == 0 else vertical
+                if not fijo[y][x]:
+                    m[y][x] = (k < len(flujo) and flujo[k] == 1) ^ ((x + y) % 2 == 0)
+                    k += 1
+        derecha -= 2
+    return m
+
+
+def qr_texto(texto, margen=2):
+    m = qr(texto)
+    if not m:
+        return ""
+    n = len(m) + 2 * margen
+    celda = lambda x, y: 0 <= y - margen < len(m) and 0 <= x - margen < len(m) and m[y - margen][x - margen]
+    lineas = []
+    for y in range(0, n, 2):
+        fila = "".join(" ▄▀█"[celda(x, y) * 2 + celda(x, y + 1)] for x in range(n))
+        lineas.append(f"\x1b[30;47m{fila}\x1b[0m")
+    return "\n".join(lineas)
 
 def linger_apagado():
     usuario = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
@@ -735,8 +1094,9 @@ def auto_inicio(args):
         if valor("--dias") is not None:
             cambios["dias"] = leer_dias(valor("--dias"))
         if valor("--cuentas") is not None:
-            elegidas = {c.strip().capitalize() for c in valor("--cuentas").split(",")}
-            cambios["cuentas"] = {n: n in elegidas for n in CLI}
+            elegidas = {c.strip().lower() for c in valor("--cuentas").split(",")}
+            cambios["cuentas"] = {c["id"]: c["id"].lower() in elegidas or c["servicio"].lower() in elegidas
+                                  for c in lista_cuentas()}
     except (ValueError, IndexError):
         print("Uso: ai-uso fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
               "[--cuentas claude,codex]" if es else "Usage: ai-uso fresh-start [on|off] [--desde 6] "
@@ -871,7 +1231,8 @@ def renovar_estado():
     dia = next((hoy + timedelta(days=i) for i in range(8)
                 if (hoy + timedelta(days=i)).weekday() in cfg["dias"]), hoy)
     return {**{k: cfg[k] for k in ("activo", "cuentas", "desde", "hasta", "dias")},
-            "disponibles": [n for n in CLI if activa(n) and sesion_iniciada(n)],
+            "disponibles": [c["id"] for c in lista_cuentas() if c.get("activa", True) and sesion_iniciada(c)],
+            "etiquetas": {i: c["etiqueta"] for i, c in cuentas_info().items()},
             "proximo": estado.get("proximo") if cfg["activo"] else None,
             "vista": [[a.timestamp(), b.timestamp()] for a, b in vista(cfg, dia)],
             "historial": (estado.get("historial") or [])[-10:]}
@@ -894,6 +1255,7 @@ def renovar_config(texto):
 
 
 LOGIN = {"Claude": ["auth", "login"], "Codex": ["login"]}
+INSTALAR = {"Claude": "curl -fsSL https://claude.ai/install.sh | bash", "Codex": "npm install -g @openai/codex"}
 TERMINALES = (("KDE", ["konsole", "-e"]), ("GNOME", ["kgx", "--"]), ("GNOME", ["gnome-terminal", "--"]),
               ("GNOME", ["ptyxis", "--"]), ("XFCE", ["xfce4-terminal", "-x"]), ("MATE", ["mate-terminal", "-x"]),
               ("", ["xdg-terminal-exec"]), ("", ["x-terminal-emulator", "-e"]), ("", ["konsole", "-e"]),
@@ -901,28 +1263,109 @@ TERMINALES = (("KDE", ["konsole", "-e"]), ("GNOME", ["kgx", "--"]), ("GNOME", ["
               ("", ["wezterm", "start", "--"]), ("", ["xterm", "-e"]))
 
 
-def cuentas():
-    cfg = config()
-    return {n: {"sesion": sesion_iniciada(n), "cli": bool(binario(n, cfg)), "activa": activa(n)} for n in CLI}
+def sin_cli(nombre):
+    return tx(f"{nombre} no está instalado. Instálalo con: {INSTALAR[nombre]}",
+              f"{nombre} is not installed. Install it with: {INSTALAR[nombre]}")
 
 
-def iniciar_sesion(nombre):
-    ruta = binario(nombre, config()) if nombre in CLI else None
-    if not ruta:
-        return {"ok": False, "error": "cli"}
+def entorno_cli(ruta):
+    return {**os.environ, "PATH": os.pathsep.join([os.path.dirname(ruta), os.environ.get("PATH", "")] + RUTAS_EXTRA)}
+
+
+def resolver(clave):
+    c = cuenta(clave) or next((c for c in lista_cuentas() if c["id"].lower() == (clave or "").lower()), None)
+    if not c and (clave or "").capitalize() in CLI:
+        servicio = clave.capitalize()
+        c = {"id": servicio, "servicio": servicio, "dir": CARPETA[servicio], "activa": True}
+    return c
+
+
+def iniciar_sesion(clave):
+    c = resolver(clave)
+    if not c:
+        return {"ok": False, "error": "cuenta", "mensaje": tx("Esa cuenta no existe", "That account does not exist")}
+    if not binario(c["servicio"], config()):
+        return {"ok": False, "error": "cli", "mensaje": sin_cli(c["servicio"])}
     escritorio = os.environ.get("XDG_CURRENT_DESKTOP", "")
-    for clave, terminal in TERMINALES:
-        if clave in escritorio and shutil.which(terminal[0]):
+    sin_terminal = {"ok": False, "error": "terminal", "mensaje": tx(
+        f"No encontré una terminal. Ejecuta: ai-uso login {c['id']}", f"No terminal found. Run: ai-uso login {c['id']}")}
+    for clave_escritorio, terminal in TERMINALES:
+        if clave_escritorio in escritorio and shutil.which(terminal[0]):
             break
     else:
-        return {"ok": False, "error": "terminal"}
-    espera = "Pulsa Enter para cerrar" if IDIOMA.startswith("es") else "Press Enter to close"
-    guion = " ".join(shlex.quote(a) for a in [ruta, *LOGIN[nombre]]) + f"; echo; printf '%s' {shlex.quote(espera)}; read _"
-    env = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(ruta), os.environ.get("PATH", "")] + RUTAS_EXTRA)}
-    subprocess.Popen([*terminal, "sh", "-c", guion], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+        return sin_terminal
+    espera = tx("Pulsa Enter para cerrar", "Press Enter to close")
+    guion = " ".join(shlex.quote(a) for a in [sys.executable, os.path.abspath(sys.argv[0]), "login", c["id"]]) \
+        + f"; echo; printf '%s' {shlex.quote(espera)}; read _"
+    try:
+        subprocess.Popen([*terminal, "sh", "-c", guion], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return sin_terminal
     return {"ok": True}
 
+
+def con_qr(cmd, env):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return subprocess.run(cmd, env=env).returncode
+    import pty, select, termios, tty
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe(cmd[0], cmd, env)
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
+    except OSError:
+        pass
+    viejo, mostrado, previo = termios.tcgetattr(0), False, b""
+    tty.setraw(0)
+    try:
+        while True:
+            listos = select.select([fd, 0], [], [])[0]
+            if fd in listos:
+                try:
+                    datos = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not datos:
+                    break
+                if not mostrado:
+                    previo += datos
+                    m = re.search(rb"https://[^\s\x1b\x07\"'<>]+(?=[\s\x1b\x07])", previo)
+                    if m:
+                        mostrado = True
+                        datos += ("\r\n" + tx("Escanéalo con tu celular:", "Scan it with your phone:") + "\r\n"
+                                  + qr_texto(m.group().decode()).replace("\n", "\r\n") + "\r\n").encode()
+                os.write(1, datos)
+            if 0 in listos:
+                entrada = os.read(0, 1024)
+                if not entrada:
+                    break
+                os.write(fd, entrada)
+    finally:
+        termios.tcsetattr(0, termios.TCSAFLUSH, viejo)
+    estado = os.waitpid(pid, 0)[1]
+    return (estado >> 8) & 0xFF
+
+
+def comando_login(args):
+    elegidas = [resolver(a) for a in args] if args else [c for c in lista_cuentas() if c.get("activa", True)]
+    if not elegidas or not all(elegidas):
+        print(tx("Uso: ai-uso login [claude|codex|<id de cuenta>]", "Usage: ai-uso login [claude|codex|<account id>]"),
+              file=sys.stderr)
+        return 2
+    grafico = (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("SSH_CONNECTION")
+    codigo = 0
+    for c in elegidas:
+        ruta = binario(c["servicio"], config())
+        if not ruta:
+            print(sin_cli(c["servicio"]), file=sys.stderr)
+            codigo = 1
+            continue
+        print(tx(f"Iniciando sesión en {c['id']}…", f"Signing in to {c['id']}…"), flush=True)
+        extra = [] if grafico or c["servicio"] == "Claude" else ["--device-auth"]
+        codigo |= con_qr([ruta, *LOGIN[c["servicio"]], *extra], entorno_cuenta(c, ruta))
+    lista_cuentas()
+    return codigo
 
 def restablecer():
     rutas = config().get("rutas") or {}
@@ -940,7 +1383,7 @@ def restablecer():
         except subprocess.TimeoutExpired:
             pass
     armar_aviso(None)
-    for ruta in (RENOVAR, SERVICIOS, AVISOS, AVISOS_ESTADO, ESTADO, CACHE, LOCAL, RECURSOS):
+    for ruta in (RENOVAR, SERVICIOS, CUENTAS, AVISOS, AVISOS_ESTADO, ESTADO, CACHE, LOCAL, RECURSOS):
         try:
             os.remove(ruta)
         except OSError:
@@ -1003,10 +1446,12 @@ def ejecutar():
         return statusline()
     if len(sys.argv) > 1 and sys.argv[1] in ("fresh-start", "auto-inicio", "autoinicio"):
         sys.exit(auto_inicio(sys.argv[2:]))
-    if len(sys.argv) > 1 and sys.argv[1] in ("servicios", "services"):
-        sys.exit(comando_servicios(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in ("cuentas", "accounts", "servicios", "services"):
+        sys.exit(comando_cuentas(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] in ("avisos", "alerts"):
         sys.exit(comando_avisos(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in ("login", "iniciar-sesion"):
+        sys.exit(comando_login(sys.argv[2:]))
     if "--avisos-enviar" in sys.argv:
         return publicar(json.loads(sys.argv[sys.argv.index("--avisos-enviar") + 1]), avisos_config())
     if "--avisos-revisar" in sys.argv:
@@ -1041,14 +1486,19 @@ def ejecutar():
         i = sys.argv.index("--renovar-config")
         return print(json.dumps(renovar_config(sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}")))
     if "--cuentas" in sys.argv:
-        return print(json.dumps(cuentas()))
-    if "--servicios" in sys.argv:
-        i = sys.argv.index("--servicios")
-        try:
-            cambios = json.loads(sys.argv[i + 1]) if i + 1 < len(sys.argv) else {}
-        except ValueError:
-            cambios = {}
-        return print(json.dumps(servicios(cambios if isinstance(cambios, dict) else {})))
+        return print(json.dumps(cuentas_info()))
+    for bandera, fn in (("--activar-cuentas", activar_cuentas), ("--agregar-cuenta", agregar_cuenta),
+                        ("--eliminar-cuenta", eliminar_cuenta), ("--usar-cuenta", usar_cuenta)):
+        if bandera in sys.argv:
+            i = sys.argv.index(bandera)
+            valor = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+            if bandera == "--activar-cuentas":
+                try:
+                    valor = json.loads(valor)
+                except ValueError:
+                    valor = {}
+                valor = valor if isinstance(valor, dict) else {}
+            return print(json.dumps(fn(valor)))
     if "--iniciar-sesion" in sys.argv:
         i = sys.argv.index("--iniciar-sesion")
         return print(json.dumps(iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")))
@@ -1096,25 +1546,26 @@ def uso():
 
 
 def consultar(red=True):
-    try:
-        prev = json.load(open(CACHE))
-    except (OSError, ValueError):
-        prev = {}
-    local = leer(LOCAL)
+    prev = leer(CACHE) or {}
     datos = {}
     ahora = time.time()
     forzar = bool({"--forzar", "--force"} & set(sys.argv))
-    cuentas = (("Claude", claude, CLAUDE_AUTH, leer(CLAUDE_AUTH, "claudeAiOauth", "accessToken")),
-               ("Codex", codex, CODEX_AUTH, leer(CODEX_AUTH, "tokens", "access_token")))
-    for nombre, fn, auth, sesion in cuentas:
-        if not activa(nombre) or (not sesion and not (nombre == "Claude" and local)):
+    for c in lista_cuentas():
+        nombre, servicio = c["id"], c["servicio"]
+        local = leer(local_de(nombre)) if servicio == "Claude" else None
+        sesion = sesion_iniciada(c)
+        if not c.get("activa", True) or (not sesion and not local):
             continue
         anterior = prev.get(nombre, {})
-        if nombre == "Claude" and local and ahora - local.get("actualizado", 0) < LOCAL_VIGENTE \
+        if local and ahora - local.get("actualizado", 0) < LOCAL_VIGENTE \
                 and local["actualizado"] >= anterior.get("actualizado", 0):
             datos[nombre] = {**anterior, **local, "fuente": "claude-code"}
             continue
-        reautenticado = anterior.get("codigo") in (401, 403) and os.path.getmtime(auth) > anterior.get("fallo", 0)
+        try:
+            modificado = os.path.getmtime(auth(c))
+        except OSError:
+            modificado = 0
+        reautenticado = anterior.get("codigo") in (401, 403) and modificado > anterior.get("fallo", 0)
         esperando = anterior.get("reintentar", 0) > ahora and not reautenticado
         reciente = ahora - max(anterior.get("actualizado", 0), anterior.get("fallo", 0)) \
             < (INTERVALO_FORZADO if forzar else INTERVALO)
@@ -1122,11 +1573,14 @@ def consultar(red=True):
             datos[nombre] = anterior
             continue
         try:
-            datos[nombre] = {**fn(), "actualizado": ahora}
+            datos[nombre] = {**(claude if servicio == "Claude" else codex)(c), "actualizado": ahora}
         except Exception as e:
             fallos = anterior.get("fallos", 0)
             datos[nombre] = {**anterior, "fallo": ahora, "fallos": fallos + 1, "reintentar": ahora + espera(e, fallos),
                              "codigo": getattr(e, "code", None)}
+    info = cuentas_info()
+    datos = {n: {**d, **{k: info[n][k] for k in ("servicio", "nombre", "iniciales", "multiple", "etiqueta")}}
+             for n, d in datos.items() if n in info}
     if red:
         guardar(CACHE, datos)
         revisar_avisos(prev, datos)
@@ -1137,6 +1591,7 @@ def resumen(datos):
     partes = []
     for nombre, d in datos.items():
         p = d.get("sesion")
+        nombre = d.get("etiqueta", nombre)
         partes.append(f"{nombre} {round(p)}%" if p is not None else f"{nombre} –")
     return " · ".join(partes) or "–"
 
@@ -1147,7 +1602,7 @@ def detalle(datos):
         r = d.get("reinicio")
         hora = time.strftime("%H:%M", time.localtime(r)) if r else "?"
         pct = {k: f"{round(d[k])}%" if d.get(k) is not None else "–" for k in ("sesion", "semana")}
-        lineas.append(f"{nombre}: {T['sesion']} {pct['sesion']} ({T['reinicia']} {hora}) · {T['semana']} {pct['semana']}"
+        lineas.append(f"{d.get('etiqueta', nombre)}: {T['sesion']} {pct['sesion']} ({T['reinicia']} {hora}) · {T['semana']} {pct['semana']}"
                       + (f" · {T['viejo']}" if d.get("viejo") else ""))
     return lineas
 

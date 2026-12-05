@@ -1,4 +1,4 @@
-import json, os, subprocess, unittest
+import json, os, shutil, subprocess, tempfile, unittest
 from datetime import datetime
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -30,6 +30,13 @@ class Siguiente(unittest.TestCase):
 
 
 class Validar(unittest.TestCase):
+    def setUp(self):
+        self.lista = ai.lista_cuentas
+        ai.lista_cuentas = lambda: [{"id": "Claude"}, {"id": "Codex"}]
+
+    def tearDown(self):
+        ai.lista_cuentas = self.lista
+
     def test_rechaza_valores_invalidos(self):
         cfg = ai.validar({"desde": 20, "hasta": 8, "dias": [9], "activo": "si", "cuentas": {"Otro": True}}, ai.BASE)
         self.assertEqual({k: cfg[k] for k in ("desde", "hasta", "dias", "activo")},
@@ -44,39 +51,76 @@ class Validar(unittest.TestCase):
 
 class Cuentas(unittest.TestCase):
     def setUp(self):
-        self.sesiones, self.servicios, self.guardado = set(), {}, {}
-        self.originales = ai.sesion_iniciada, ai.leer
-        ai.sesion_iniciada = lambda n: n in self.sesiones
-        ai.leer = lambda ruta, *_: self.servicios if ruta == ai.SERVICIOS else self.guardado
+        self.tmp = tempfile.mkdtemp()
+        self.originales = {k: getattr(ai, k) for k in ("HOME", "CARPETA", "CUENTAS", "SERVICIOS", "RENOVAR", "CACHE",
+                                                       "ESTADO", "LOCAL", "binario", "en_uso")}
+        ai.HOME = self.tmp
+        ai.CARPETA = {"Claude": os.path.join(self.tmp, ".claude"), "Codex": os.path.join(self.tmp, ".codex")}
+        for clave, nombre in (("CUENTAS", "cuentas.json"), ("SERVICIOS", "servicios.json"), ("RENOVAR", "renovar.json"),
+                              ("CACHE", "cache.json"), ("ESTADO", "estado.json"), ("LOCAL", "local.json")):
+            setattr(ai, clave, os.path.join(self.tmp, "cfg", nombre))
+        ai.binario = lambda *_: None
+        ai.en_uso = lambda _: False
 
     def tearDown(self):
-        ai.sesion_iniciada, ai.leer = self.originales
+        for k, v in self.originales.items():
+            setattr(ai, k, v)
+        shutil.rmtree(self.tmp)
 
-    def elegidas(self):
-        return {n for n, v in ai.config()["cuentas"].items() if v}
+    def claude(self, carpeta, nombre, global_=False):
+        os.makedirs(os.path.join(self.tmp, carpeta), exist_ok=True)
+        ai.guardar(os.path.join(self.tmp, carpeta, ".credentials.json"), {"claudeAiOauth": {"accessToken": carpeta}})
+        identidad = os.path.join(self.tmp, ".claude.json") if global_ else os.path.join(self.tmp, carpeta, ".claude.json")
+        ai.guardar(identidad, {"oauthAccount": {"displayName": nombre}})
 
-    def test_por_defecto_segun_sesiones(self):
-        for sesiones, esperado in (((), {"Claude"}), (("Codex",), {"Codex"}), (("Claude", "Codex"), {"Claude", "Codex"})):
-            with self.subTest(sesiones):
-                self.sesiones = set(sesiones)
-                self.assertEqual(self.elegidas(), esperado)
+    def test_tres_cuentas_de_claude(self):
+        self.claude(".claude", "Aleff Espinosa", global_=True)
+        self.claude(".claude-2", "Ana Estrada")
+        self.claude(".claude-trabajo", "Mario Ruiz")
+        info = ai.cuentas_info()
+        self.assertEqual(list(info), ["Claude", "Claude-2", "Claude-trabajo"])
+        self.assertEqual([c["iniciales"] for c in info.values()], ["AE", "AE2", "MR"])
+        self.assertTrue(all(c["multiple"] for c in info.values()))
+        self.assertEqual(info["Claude-2"]["etiqueta"], "Claude · AE2")
+        self.assertEqual(set(ai.config()["cuentas"]), set(info))
 
-    def test_servicio_desactivado(self):
-        self.sesiones, self.servicios = {"Claude", "Codex"}, {"Codex": False}
-        self.assertEqual(self.elegidas(), {"Claude"})
-        self.assertFalse(ai.activa("Codex"))
+    def test_migra_servicios(self):
+        self.claude(".claude", "Aleff", global_=True)
+        ai.guardar(ai.SERVICIOS, {"Claude": False})
+        self.assertFalse(ai.cuentas_info()["Claude"]["activa"])
+        self.assertFalse(os.path.exists(ai.SERVICIOS))
 
-    def test_respeta_lo_elegido(self):
-        self.sesiones = {"Claude", "Codex"}
-        self.guardado = ai.validar({"cuentas": {"Codex": False}}, ai.config())
-        self.assertTrue(self.guardado["elegidas"])
-        self.assertEqual(self.elegidas(), {"Claude"})
+    def test_agregar_y_eliminar(self):
+        self.claude(".claude", "Aleff", global_=True)
+        nueva = ai.agregar_cuenta("Claude", abrir=False)["id"]
+        self.assertEqual(nueva, "Claude-2")
+        carpeta = ai.cuenta(nueva)["dir"]
+        self.assertTrue(os.path.isdir(carpeta))
+        ai.eliminar_cuenta(nueva)
+        self.assertFalse(os.path.exists(carpeta))
+        self.assertIsNone(ai.cuenta(nueva))
+        ai.eliminar_cuenta("Claude")
+        self.assertEqual(ai.lista_cuentas(), [])
+
+    def test_usar_intercambia(self):
+        self.claude(".claude", "Aleff Espinosa", global_=True)
+        self.claude(".claude-2", "Mario Ruiz")
+        self.assertTrue(ai.usar_cuenta("Claude-2")["ok"])
+        info = ai.cuentas_info()
+        self.assertEqual((info["Claude"]["iniciales"], info["Claude-2"]["iniciales"]), ("MR", "AE"))
+        self.assertEqual(ai.leer(os.path.join(self.tmp, ".claude", ".credentials.json"), "claudeAiOauth", "accessToken"),
+                         ".claude-2")
+
+    def test_qr(self):
+        m = ai.qr("https://ejemplo.com/" + "x" * 300)
+        self.assertEqual(len(m), 17 + 4 * 11)
+        self.assertTrue(all(m[0][:7]) and all(m[6][:7]) and not any(m[1][1:6]))
 
 
 class Resultados(unittest.TestCase):
     def setUp(self):
         self.recibido = []
-        self.original, ai.recibir = ai.recibir, lambda rl, t: self.recibido.append(rl)
+        self.original, ai.recibir = ai.recibir, lambda rl, *_: self.recibido.append(rl)
 
     def tearDown(self):
         ai.recibir = self.original

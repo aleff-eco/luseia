@@ -40,8 +40,6 @@ const TEXTOS = {
         libreTitulo: 'Libre',
         numero: 'Número',
         circulo: 'Círculo',
-        claude: 'Claude',
-        codex: 'Codex',
         closeGo: 'Close & Go',
         closeGoDescripcion: 'Sigue trabajando con la tapa cerrada',
         actualizar: 'Actualizar ahora',
@@ -71,7 +69,6 @@ const TEXTOS = {
         avisarDe: 'Avisar de',
         general: 'General',
         eventos: {estado: 'Cambios', fresh: 'Inicios', fallo: 'Fallos', uso: 'Uso', listo: 'Listo', sesion: 'Sesión'},
-        sesionIniciada: 'Sesión iniciada',
         mostrar: 'Mostrar',
         panel: 'Panel',
         autoInicio: 'Fresh Start',
@@ -94,6 +91,10 @@ const TEXTOS = {
         recursos: 'Recursos',
         restablecer: 'Restablecer',
         confirmar: 'Confirmar',
+        usar: 'Usar',
+        eliminar: 'Eliminar',
+        cuentasTitulo: 'Cuentas',
+        anadirCuenta: 'Añadir cuenta',
         sinSesion: 'Sin sesión',
         cliNoInstalada: 'CLI no instalada',
         iniciarSesionBoton: 'Iniciar sesión',
@@ -118,8 +119,6 @@ const TEXTOS = {
         libreTitulo: 'Left',
         numero: 'Number',
         circulo: 'Ring',
-        claude: 'Claude',
-        codex: 'Codex',
         closeGo: 'Close & Go',
         closeGoDescripcion: 'Keep working with the lid closed',
         actualizar: 'Refresh now',
@@ -149,7 +148,6 @@ const TEXTOS = {
         avisarDe: 'Alert me about',
         general: 'General',
         eventos: {estado: 'Changes', fresh: 'Starts', fallo: 'Failures', uso: 'Usage', listo: 'Ready', sesion: 'Session'},
-        sesionIniciada: 'Signed in',
         mostrar: 'Show',
         panel: 'Panel',
         autoInicio: 'Fresh Start',
@@ -172,6 +170,10 @@ const TEXTOS = {
         recursos: 'Resources',
         restablecer: 'Reset',
         confirmar: 'Confirm',
+        usar: 'Use',
+        eliminar: 'Remove',
+        cuentasTitulo: 'Accounts',
+        anadirCuenta: 'Add account',
         sinSesion: 'Signed out',
         cliNoInstalada: 'CLI not installed',
         iniciarSesionBoton: 'Sign in',
@@ -341,12 +343,8 @@ class UsageIndicator extends PanelMenu.Button {
         this._circleLayout = false;
         this._closeGo = false;
         this._loadPreferences();
-        const claudeIcon = icono('claude-symbolic');
-        const codexIcon = icono('codex-symbolic');
         const closeGoIcon = icono('closego-symbolic');
 
-        this._claude = this._createPanelService(claudeIcon);
-        this._codex = this._createPanelService(codexIcon);
         this._panelBox = new St.BoxLayout({style_class: 'ai-uso-panel'});
         this._closeGoPanelIcon = new St.Icon({
             gicon: closeGoIcon,
@@ -361,23 +359,12 @@ class UsageIndicator extends PanelMenu.Button {
         });
         this._panelBox.add_child(this._closeGoPanelIcon);
         this._panelBox.add_child(this._panelEmpty);
-        this._panelBox.add_child(this._claude.box);
-        this._panelBox.add_child(this._codex.box);
         this.add_child(this._panelBox);
 
         this.menu.box.add_style_class_name('ai-uso-menu');
         this._createHeader();
-        this._claudeMenu = this._createServiceMenu(T.claude, claudeIcon);
-        this._codexMenu = this._createServiceMenu(T.codex, codexIcon);
-        this._services = {
-            Claude: {panel: this._claude, menu: this._claudeMenu},
-            Codex: {panel: this._codex, menu: this._codexMenu},
-        };
+        this._services = {};
         this._createEmptyState();
-        this._loginRows = {
-            Claude: this._createLoginRow(T.claude, claudeIcon),
-            Codex: this._createLoginRow(T.codex, codexIcon),
-        };
         this._createCloseGo(closeGoIcon);
         this._createRenovar();
         this._createResources();
@@ -513,8 +500,31 @@ class UsageIndicator extends PanelMenu.Button {
         return button;
     }
 
+    _ensureService(id, servicio) {
+        if (this._services[id])
+            return this._services[id];
+        const gicon = icono(`${servicio.toLowerCase()}-symbolic`);
+        const panel = this._createPanelService(gicon);
+        this._panelBox.add_child(panel.box);
+        this._services[id] = {
+            panel,
+            menu: this._createServiceMenu(id, gicon),
+            login: this._createLoginRow(id, gicon),
+        };
+        if (this._settingsOpen) {
+            this._services[id].menu.item.visible = false;
+            this._services[id].login.item.visible = false;
+        }
+        return this._services[id];
+    }
+
     _createPanelService(gicon) {
         const icon = new St.Icon({gicon, icon_size: PANEL_LOGO_SIZE});
+        const initials = new St.Label({
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'ai-uso-panel-initials',
+            visible: false,
+        });
         const label = new St.Label({
             text: '–',
             y_align: Clutter.ActorAlign.CENTER,
@@ -522,12 +532,13 @@ class UsageIndicator extends PanelMenu.Button {
         });
         const numberBox = new St.BoxLayout({style_class: 'ai-uso-number'});
         numberBox.add_child(icon);
+        numberBox.add_child(initials);
         numberBox.add_child(label);
         const circle = this._createCircle(gicon, PANEL_RING_SIZE);
         const box = new St.BoxLayout({style_class: 'ai-uso-panel-service'});
         box.add_child(numberBox);
         box.add_child(circle.actor);
-        return {box, numberBox, label, ...circle};
+        return {box, numberBox, label, initials, ...circle};
     }
 
     _createCircle(gicon, size) {
@@ -636,7 +647,8 @@ class UsageIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'ai-uso-identity',
         });
-        identity.add_child(new St.Label({text: name, style_class: 'ai-uso-service-name'}));
+        const title = new St.Label({text: name, style_class: 'ai-uso-service-name'});
+        identity.add_child(title);
         const status = new St.Label({text: T.sinDatos, style_class: 'ai-uso-status'});
         status.opacity = 178;
         identity.add_child(status);
@@ -674,6 +686,7 @@ class UsageIndicator extends PanelMenu.Button {
             circle: circle.actor,
             ring: circle.ring,
             ringState: circle.ringState,
+            title,
             status,
             login,
             percent,
@@ -746,7 +759,8 @@ class UsageIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'ai-uso-identity',
         });
-        identity.add_child(new St.Label({text: name, style_class: 'ai-uso-service-name'}));
+        const title = new St.Label({text: name, style_class: 'ai-uso-service-name'});
+        identity.add_child(title);
         const status = new St.Label({text: T.sinSesion, style_class: 'ai-uso-status'});
         status.opacity = 178;
         identity.add_child(status);
@@ -763,16 +777,19 @@ class UsageIndicator extends PanelMenu.Button {
         row.add_child(button);
         item.add_child(row);
         item.visible = false;
-        return {item, status, button};
+        return {item, title, status, button};
     }
 
     _login(name) {
-        if (this._cuentas[name]?.cli !== true) {
-            Gio.AppInfo.launch_default_for_uri(INSTALAR[name], null);
+        if (this._cuentas[name]?.cli === false) {
+            Gio.AppInfo.launch_default_for_uri(INSTALAR[this._cuentas[name].servicio ?? name], null);
             this.menu.close();
             return;
         }
-        this._aiUso(['--iniciar-sesion', name], () => {});
+        this._aiUso(['--iniciar-sesion', name], data => {
+            if (!data.ok)
+                Main.notify(T.cabecera, data.mensaje ?? T.cliNoInstalada);
+        });
         this.menu.close();
         if (this._loginTimeoutId)
             GLib.Source.remove(this._loginTimeoutId);
@@ -791,42 +808,108 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _applyCuentas(data) {
-        this._cuentas = data;
-        if (Object.entries(data).some(([name, info]) => info.sesion && info.activa !== false && !this._serviceOrder.includes(name)))
+        this._cuentas = data && typeof data === 'object' ? data : {};
+        for (const [id, info] of Object.entries(this._cuentas))
+            this._ensureService(id, info.servicio ?? id);
+        if (Object.entries(this._cuentas).some(([name, info]) => info.sesion && info.activa !== false && !this._serviceOrder.includes(name)))
             this.refresh(true);
         this._syncServiceActors();
-        this._syncServiceSwitches();
+        this._syncCuentas();
     }
 
-    _syncServiceSwitches() {
-        const activas = Object.values(this._cuentas).filter(info => info.activa !== false).length;
-        for (const [name, row] of Object.entries(this._serviceSwitches ?? {})) {
-            const info = this._cuentas[name] ?? {};
-            const activa = info.activa !== false;
-            row.toggle.state = activa;
-            row.button.reactive = !(activa && activas < 2);
-            row.button.opacity = row.button.reactive ? 255 : 128;
-            row.status.text = info.sesion ? T.sesionIniciada : info.cli ? T.sinSesion : T.cliNoInstalada;
+    _syncCuentas() {
+        if (!this._accountsBox)
+            return;
+        this._accountsBox.destroy_all_children();
+        const ids = Object.keys(this._cuentas);
+        const activas = ids.filter(id => this._cuentas[id].activa !== false).length;
+        for (const id of ids) {
+            const info = this._cuentas[id];
+            const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+            const logo = new St.Icon({gicon: icono(`${(info.servicio ?? id).toLowerCase()}-symbolic`), icon_size: PANEL_LOGO_SIZE,
+                y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-logo'});
+            const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            identity.add_child(new St.Label({text: `${info.servicio ?? id}  ${info.iniciales ?? ''}`}));
+            const status = new St.Label({
+                text: info.sesion ? `${info.nombre ?? ''}${info.plan ? ` · ${info.plan}` : ''}` : T.sinSesion,
+                style_class: 'ai-uso-note',
+            });
+            status.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            status.opacity = 178;
+            identity.add_child(status);
+            line.add_child(logo);
+            line.add_child(identity);
+            const accion = (label, cb) => {
+                const chip = this._createChip(label, cb);
+                chip.y_align = Clutter.ActorAlign.CENTER;
+                line.add_child(chip);
+                return chip;
+            };
+            if (!info.sesion)
+                accion(T.iniciarSesionBoton, () => this._login(id));
+            else if (!info.predeterminada && ids.some(o => this._cuentas[o].servicio === info.servicio && this._cuentas[o].predeterminada))
+                accion(T.usar, () => this._cuentaAccion('--usar-cuenta', id));
+            const borrar = accion(T.eliminar, () => {
+                if (borrar.label === T.confirmar) {
+                    this._cuentaAccion('--eliminar-cuenta', id);
+                } else {
+                    borrar.label = T.confirmar;
+                    GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+                        if (!borrar.is_finalized?.() && borrar.get_parent())
+                            borrar.label = T.eliminar;
+                        return GLib.SOURCE_REMOVE;
+                    });
+                }
+            });
+            const toggle = new PopupMenu.Switch(info.activa !== false);
+            toggle.reactive = false;
+            const button = new St.Button({
+                can_focus: true,
+                reactive: !(info.activa !== false && activas < 2),
+                accessible_name: info.etiqueta ?? id,
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'ai-uso-switch-button',
+                child: toggle,
+            });
+            button.opacity = button.reactive ? 255 : 128;
+            button.connect('clicked', () => this._cuentaAccion('--activar-cuentas', JSON.stringify({[id]: info.activa === false})));
+            line.add_child(button);
+            this._accountsBox.add_child(line);
         }
     }
 
-    _toggleServicio(name) {
-        const activa = this._cuentas[name]?.activa !== false;
-        this._aiUso(['--servicios', JSON.stringify({[name]: !activa})], data => {
-            this._applyCuentas(data);
+    _cuentaAccion(bandera, valor) {
+        this._aiUso([bandera, valor], data => {
+            if (data?.ok === false && data.mensaje)
+                Main.notify(T.cabecera, data.mensaje);
+            this._loadCuentas();
             this.refresh(true);
             this._aiUso(['--renovar-estado'], estado => {
                 this._renovar = estado;
                 this._syncRenovar();
             });
+            if (bandera === '--agregar-cuenta') {
+                let veces = 0;
+                if (this._loginTimeoutId)
+                    GLib.Source.remove(this._loginTimeoutId);
+                this._loginTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
+                    this._loadCuentas();
+                    if (++veces < 20)
+                        return GLib.SOURCE_CONTINUE;
+                    this._loginTimeoutId = 0;
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
         });
     }
 
     _syncLogin() {
-        for (const [name, row] of Object.entries(this._loginRows ?? {})) {
+        for (const [name, service] of Object.entries(this._services)) {
+            const row = service.login;
             const info = this._cuentas[name];
             row.item.visible = Boolean(info) && info.activa !== false && !info.sesion && !this._serviceOrder.includes(name) && !this._settingsOpen;
             if (info) {
+                row.title.text = info.etiqueta ?? name;
                 row.status.text = info.cli ? T.sinSesion : T.cliNoInstalada;
                 row.button.label = info.cli ? T.iniciarSesionBoton : T.instalar;
             }
@@ -988,10 +1071,16 @@ class UsageIndicator extends PanelMenu.Button {
             return {toggle, button, status};
         };
 
-        section(T.servicios);
-        this._serviceSwitches = {};
-        for (const name of Object.keys(this._services))
-            this._serviceSwitches[name] = switchRow(name, () => this._toggleServicio(name));
+        section(T.cuentasTitulo);
+        this._accountsBox = new St.BoxLayout({vertical: true, x_expand: true});
+        destino.add_child(this._accountsBox);
+        const agregar = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        for (const servicio of ['Claude', 'Codex']) {
+            const chip = this._createChip(`+ ${servicio}`, () => this._cuentaAccion('--agregar-cuenta', servicio));
+            chip.add_style_class_name('ai-uso-chip-wide');
+            agregar.add_child(chip);
+        }
+        row(T.anadirCuenta, agregar);
 
         section(T.apariencia);
         this._usageSegment = this._createSegmented([T.usadoTitulo, T.libreTitulo], index => {
@@ -1029,19 +1118,8 @@ class UsageIndicator extends PanelMenu.Button {
         explanation.opacity = 178;
         destino.add_child(explanation);
 
-        this._accountChips = {};
-        const accounts = new St.BoxLayout({style_class: 'ai-uso-chips'});
-        for (const name of Object.keys(this._services)) {
-            const chip = this._createChip(name, () => {
-                const cuentas = {...this._renovar.cuentas};
-                cuentas[name] = cuentas[name] !== true;
-                this._cambiarRenovar({cuentas});
-            });
-            chip.add_style_class_name('ai-uso-chip-wide');
-            this._accountChips[name] = chip;
-            accounts.add_child(chip);
-        }
-        row(T.cuentas, accounts);
+        this._accountChipsBox = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        row(T.cuentas, this._accountChipsBox);
 
         this._fromStepper = this._createStepper(-1, 1, delta => {
             const desde = Math.max(0, Math.min(23, this._desde() + delta));
@@ -1276,10 +1354,16 @@ class UsageIndicator extends PanelMenu.Button {
         if (activo)
             this._renovarIcon.add_style_class_name('ai-uso-accent');
 
-        const disponibles = renovar.disponibles ?? [];
-        for (const [name, chip] of Object.entries(this._accountChips)) {
-            chip.visible = disponibles.includes(name);
+        this._accountChipsBox.destroy_all_children();
+        for (const name of renovar.disponibles ?? []) {
+            const chip = this._createChip(renovar.etiquetas?.[name] ?? name, () => {
+                const cuentas = {...this._renovar.cuentas};
+                cuentas[name] = cuentas[name] !== true;
+                this._cambiarRenovar({cuentas});
+            });
+            chip.add_style_class_name('ai-uso-chip-wide');
             this._setChip(chip, renovar.cuentas?.[name] === true);
+            this._accountChipsBox.add_child(chip);
         }
         const desde = this._desde();
         const hasta = this._hasta();
@@ -1608,12 +1692,10 @@ class UsageIndicator extends PanelMenu.Button {
         const serviceOrder = [];
         if (data && typeof data === 'object' && !Array.isArray(data)) {
             for (const [name, usage] of Object.entries(data)) {
-                const serviceName = Object.keys(this._services)
-                    .find(candidate => candidate.toLowerCase() === name.toLowerCase());
-                if (!serviceName || serviceOrder.includes(serviceName))
-                    continue;
-                nextData[serviceName] = usage && typeof usage === 'object' ? usage : {};
-                serviceOrder.push(serviceName);
+                const info = usage && typeof usage === 'object' ? usage : {};
+                this._ensureService(name, info.servicio ?? name);
+                nextData[name] = info;
+                serviceOrder.push(name);
             }
         }
         this._data = nextData;
@@ -1640,6 +1722,11 @@ class UsageIndicator extends PanelMenu.Button {
         }
         if (empty)
             this.menu.box.set_child_at_index(this._emptyItem, 1);
+        let posicion = this._serviceOrder.length + (empty ? 2 : 1);
+        for (const service of Object.values(this._services)) {
+            if (service.login.item.visible)
+                this.menu.box.set_child_at_index(service.login.item, posicion++);
+        }
     }
 
     _setCloseGoState(active) {
@@ -1795,12 +1882,15 @@ class UsageIndicator extends PanelMenu.Button {
         });
     }
 
-    _updateService(usage, panel, menu, now) {
+    _updateService(name, usage, panel, menu, now) {
         const session = displayValue(usage.sesion, this._showFree);
         const week = displayValue(usage.semana, this._showFree);
         const opacity = usage.viejo === true ? STALE_OPACITY : 255;
         panel.label.text = formatPercent(session);
         panel.label.opacity = opacity;
+        panel.initials.visible = usage.multiple === true;
+        panel.initials.text = usage.iniciales ?? '';
+        menu.title.text = usage.etiqueta ?? name;
         panel.actor.opacity = opacity;
         panel.numberBox.visible = !this._circleLayout;
         panel.actor.visible = this._circleLayout;
@@ -1818,6 +1908,7 @@ class UsageIndicator extends PanelMenu.Button {
         const expired = sessionExpired(usage);
         menu.status.text = expired ? T.sesionVencida : formatAge(usage.actualizado, usage.viejo, now);
         menu.login.visible = expired;
+        menu.login.label = this._cuentas[name]?.cli === false ? T.instalar : T.iniciarSesionBoton;
         menu.percent.text = formatPercent(session);
         const displayed = {sesion: session, semana: week};
         for (const [label, valueKey] of LIMITS) {
@@ -1835,7 +1926,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._syncServiceActors();
         for (const name of this._serviceOrder) {
             const service = this._services[name];
-            this._updateService(this._data[name], service.panel, service.menu, now);
+            this._updateService(name, this._data[name], service.panel, service.menu, now);
         }
         this._syncSegments();
     }

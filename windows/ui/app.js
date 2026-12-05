@@ -10,7 +10,8 @@ const TEXTOS = es ? {
     resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
     sinSesion: 'Sin sesión', cliNoInstalada: 'CLI no instalada', iniciarSesion: 'Iniciar sesión', instalar: 'Instalar',
-    copiar: 'Copiar', copiado: 'Copiado', probar: 'Probar',
+    sinCli: (n, c) => `${n} no está instalado. Instálalo con: ${c}`, fallaSesion: e => `No se pudo abrir el inicio de sesión: ${e}`,
+    copiar: 'Copiar', copiado: 'Copiado', probar: 'Probar', usar: 'Usar', eliminar: 'Eliminar', anadirCuenta: 'Añadir cuenta',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
@@ -19,7 +20,8 @@ const TEXTOS = es ? {
     resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
-    copiar: 'Copy', copiado: 'Copied', probar: 'Test',
+    sinCli: (n, c) => `${n} is not installed. Install it with: ${c}`, fallaSesion: e => `Couldn't open sign-in: ${e}`,
+    copiar: 'Copy', copiado: 'Copied', probar: 'Test', usar: 'Use', eliminar: 'Remove', anadirCuenta: 'Add account',
 };
 const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
@@ -27,7 +29,7 @@ const ETIQUETAS_EN = {
     explicacion: 'Sends a tiny message when each window opens so your quota resets sooner.', cuentas: 'Accounts',
     desde: 'From', hasta: 'Until', dias: 'Days', despertar: 'Wake the computer',
     restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
-    servicios: 'Services', panel: 'Tray', numero: 'Number', circulo: 'Circle',
+    servicios: 'Accounts', anadirCuenta: 'Add account', panel: 'Tray', numero: 'Number', circulo: 'Circle',
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
     notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
 };
@@ -69,6 +71,8 @@ const carga = v => !finito(v) ? '–' : v === 0 ? '0%' : v > 0 && v < 0.01 ? '<0
 const valor = v => !finito(v) ? null : estado.prefs.libre ? 100 - v : v;
 const pct = v => finito(valor(v)) ? `${Math.round(valor(v))}%` : '–';
 const tono = v => !finito(v) ? '' : v >= 95 ? 'critico' : v >= 80 ? 'aviso' : '';
+const multiples = servicio => Object.values(estado.cuentas).filter(cuenta => cuenta.activa && cuenta.servicio === servicio).length > 1;
+const tituloCuenta = cuenta => multiples(cuenta.servicio) ? `${cuenta.servicio} · ${cuenta.iniciales}` : cuenta.servicio;
 
 const vencida = d => (d.codigo === 401 || d.codigo === 403) && !(d.actualizado > (d.fallo ?? 0));
 
@@ -94,20 +98,22 @@ function elemento(etiqueta, clase, texto) {
 
 function pintarServicios() {
     const contenedor = $('servicios');
-    const nombres = Object.keys(estado.datos).filter(nombre => estado.cuentas[nombre]?.activa !== false);
+    const nombres = Object.keys(estado.cuentas).filter(nombre => estado.cuentas[nombre].activa && nombre in estado.datos);
     pintarAccesos();
     contenedor.replaceChildren(...nombres.map(nombre => {
         const d = estado.datos[nombre] || {};
         const tarjeta = elemento('div', `servicio${d.viejo ? ' viejo' : ''}`);
         const cabecera = elemento('div', 'servicio-cabecera');
         const logo = elemento('span', 'logo');
-        logo.innerHTML = estado.logos[nombre] || '';
+        logo.innerHTML = estado.logos[d.servicio] || '';
         const titulo = elemento('div', 'servicio-nombre');
-        titulo.append(elemento('strong', '', nombre), elemento('small', '', hace(d)));
+        titulo.append(elemento('strong', '', d.multiple ? `${d.servicio} · ${d.iniciales}` : d.servicio));
+        titulo.append(elemento('small', '', d.nombre ? `${d.nombre} · ${hace(d)}` : hace(d)));
         cabecera.append(logo, titulo);
         if (vencida(d)) {
-            const boton = elemento('button', 'chip acceso-boton', TEXTOS.iniciarSesion);
-            boton.onclick = () => iniciarSesion(nombre);
+            const cli = estado.cuentas[nombre]?.cli !== false;
+            const boton = elemento('button', 'chip acceso-boton', cli ? TEXTOS.iniciarSesion : TEXTOS.instalar);
+            boton.onclick = () => cli ? iniciarSesion(nombre) : invoke('instalar', {servicio: d.servicio});
             cabecera.append(boton);
         }
         cabecera.append(elemento('span', 'porcentaje', pct(d.sesion)));
@@ -135,11 +141,11 @@ function pintarAccesos() {
     $('accesos').replaceChildren(...faltan.map(([nombre, c]) => {
         const fila = elemento('div', 'servicio-cabecera acceso');
         const logo = elemento('span', 'logo');
-        logo.innerHTML = estado.logos[nombre] || '';
+        logo.innerHTML = estado.logos[c.servicio] || '';
         const titulo = elemento('div', 'servicio-nombre');
-        titulo.append(elemento('strong', '', nombre), elemento('small', '', c.cli ? TEXTOS.sinSesion : TEXTOS.cliNoInstalada));
+        titulo.append(elemento('strong', '', tituloCuenta(c)), elemento('small', '', c.nombre || (c.cli ? TEXTOS.sinSesion : TEXTOS.cliNoInstalada)));
         const boton = elemento('button', 'chip', c.cli ? TEXTOS.iniciarSesion : TEXTOS.instalar);
-        boton.onclick = () => c.cli ? iniciarSesion(nombre) : invoke('instalar', {servicio: nombre});
+        boton.onclick = () => c.cli ? iniciarSesion(nombre) : invoke('instalar', {servicio: c.servicio});
         fila.append(logo, titulo, boton);
         return fila;
     }));
@@ -154,9 +160,29 @@ async function cargarCuentas() {
     pintarAccesos();
 }
 
+const INSTALAR = {Claude: 'irm https://claude.ai/install.ps1 | iex', Codex: 'npm install -g @openai/codex'};
 let revisando = 0;
+let ocultarError = 0;
+function mostrarError(texto) {
+    $('error-sesion').textContent = texto;
+    $('error-sesion').hidden = false;
+    ajustarAlto();
+    clearTimeout(ocultarError);
+    ocultarError = setTimeout(() => {
+        $('error-sesion').hidden = true;
+        ajustarAlto();
+    }, 15000);
+}
+
 async function iniciarSesion(nombre) {
-    await invoke('iniciar_sesion', {servicio: nombre});
+    const cuenta = estado.cuentas[nombre] || {};
+    try {
+        await invoke('iniciar_sesion', {id: nombre});
+    } catch (error) {
+        mostrarError(String(error) === 'cli' ? TEXTOS.sinCli(cuenta.servicio || nombre, INSTALAR[cuenta.servicio]) : TEXTOS.fallaSesion(error));
+        return;
+    }
+    $('error-sesion').hidden = true;
     clearInterval(revisando);
     let veces = 0;
     revisando = setInterval(async () => {
@@ -180,7 +206,8 @@ function pintarRenovar() {
 
     const cuentas = $('cuentas');
     cuentas.replaceChildren(...(r.disponibles || []).map(nombre => {
-        const chip = elemento('button', 'chip', nombre);
+        const cuenta = estado.cuentas[nombre] || {servicio: nombre, iniciales: ''};
+        const chip = elemento('button', 'chip', tituloCuenta(cuenta));
         chip.setAttribute('aria-pressed', String(r.cuentas?.[nombre] === true));
         chip.onclick = () => cambiarRenovar({cuentas: {...r.cuentas, [nombre]: r.cuentas?.[nombre] !== true}});
         return chip;
@@ -240,22 +267,33 @@ const METRICAS = ['cpu', 'ram', 'gpu'];
 const metricaVisible = m => estado.prefs[m] !== false;
 
 function pintarServiciosConfiguracion() {
-    const nombres = ['Claude', 'Codex'];
-    const activas = nombres.filter(nombre => estado.cuentas[nombre]?.activa !== false).length;
-    $('servicios-config').replaceChildren(...nombres.map(nombre => {
+    const entradas = Object.entries(estado.cuentas);
+    const activas = entradas.filter(([, cuenta]) => cuenta.activa).length;
+    $('servicios-config').replaceChildren(...entradas.map(([nombre, cuenta]) => {
         const fila = elemento('div', 'fila');
-        const logo = elemento('span', 'logo');
-        logo.innerHTML = estado.logos[nombre] || '';
+        const logo = elemento('span', 'logo cuenta-logo');
+        logo.innerHTML = estado.logos[cuenta.servicio] || '';
+        logo.append(elemento('small', 'cuenta-iniciales', cuenta.iniciales));
         const texto = elemento('div', 'fila-texto');
-        texto.append(elemento('strong', '', nombre));
+        texto.append(elemento('strong', '', cuenta.servicio), elemento('small', '', cuenta.nombre || cuenta.plan || ''));
+        const acciones = elemento('div', 'cuenta-acciones');
+        const hayPredeterminada = entradas.some(([, otra]) => otra.servicio === cuenta.servicio && otra.predeterminada);
+        if (!cuenta.predeterminada && hayPredeterminada) {
+            const usar = elemento('button', 'chip', TEXTOS.usar);
+            usar.onclick = () => usarCuenta(nombre);
+            acciones.append(usar);
+        }
+        const eliminar = elemento('button', `chip eliminar-cuenta${confirmaciones.has(nombre) ? ' confirmar' : ''}`, confirmaciones.has(nombre) ? TEXTOS.confirmar : TEXTOS.eliminar);
+        eliminar.onclick = () => eliminarCuenta(nombre);
+        acciones.append(eliminar);
         const boton = elemento('button', 'interruptor');
-        const activa = estado.cuentas[nombre]?.activa !== false;
+        const activa = cuenta.activa;
         boton.setAttribute('role', 'switch');
         boton.setAttribute('aria-label', nombre);
         boton.setAttribute('aria-checked', String(activa));
         boton.disabled = activa && activas === 1;
         boton.onclick = () => cambiarServicio(nombre, !activa);
-        fila.append(logo, texto, boton);
+        fila.append(logo, texto, acciones, boton);
         return fila;
     }));
     ajustarAlto();
@@ -315,7 +353,7 @@ async function cambiarServicio(nombre, activa) {
     pintarServiciosConfiguracion();
     pintarServicios();
     try {
-        estado.cuentas = await invoke('servicios', {cambios: {[nombre]: activa}});
+        estado.cuentas = await invoke('activar_cuentas', {cambios: {[nombre]: activa}});
         estado.renovar = await invoke('renovar_estado');
         pintarServiciosConfiguracion();
         pintarRenovar();
@@ -325,6 +363,60 @@ async function cambiarServicio(nombre, activa) {
         pintarServiciosConfiguracion();
         pintarServicios();
         console.error(error);
+    }
+}
+
+const confirmaciones = new Map();
+function cancelarEliminacion(nombre) {
+    clearTimeout(confirmaciones.get(nombre));
+    confirmaciones.delete(nombre);
+    pintarServiciosConfiguracion();
+}
+
+async function eliminarCuenta(nombre) {
+    if (!confirmaciones.has(nombre)) {
+        confirmaciones.set(nombre, setTimeout(() => cancelarEliminacion(nombre), 5000));
+        pintarServiciosConfiguracion();
+        return;
+    }
+    cancelarEliminacion(nombre);
+    try {
+        estado.cuentas = await invoke('eliminar_cuenta', {id: nombre});
+        estado.renovar = await invoke('renovar_estado');
+        pintarServiciosConfiguracion();
+        pintarRenovar();
+        await refrescar(true);
+    } catch (error) {
+        mostrarError(String(error));
+    }
+}
+
+async function usarCuenta(nombre) {
+    try {
+        estado.cuentas = await invoke('usar_cuenta', {id: nombre});
+        estado.renovar = await invoke('renovar_estado');
+        pintarServiciosConfiguracion();
+        pintarRenovar();
+        await refrescar(true);
+    } catch (error) {
+        mostrarError(String(error));
+    }
+}
+
+async function agregarCuenta(servicio) {
+    const boton = servicio === 'Claude' ? $('agregar-claude') : $('agregar-codex');
+    boton.disabled = true;
+    try {
+        const resultado = await invoke('agregar_cuenta', {servicio});
+        estado.cuentas = await invoke('cuentas');
+        pintarServiciosConfiguracion();
+        pintarAccesos();
+        if (!resultado.ok)
+            mostrarError(resultado.mensaje || TEXTOS.fallaSesion(servicio));
+    } catch (error) {
+        mostrarError(String(error));
+    } finally {
+        boton.disabled = false;
     }
 }
 
@@ -471,6 +563,8 @@ async function iniciar() {
     };
     $('hasta').onchange = e => cambiarRenovar({hasta: Number(e.target.value)});
     $('restablecer').onclick = restablecer;
+    $('agregar-claude').onclick = () => agregarCuenta('Claude');
+    $('agregar-codex').onclick = () => agregarCuenta('Codex');
     $('inicio').onclick = () => cambiarPreferencias({inicio: estado.prefs.inicio !== true});
     for (const boton of $('modo').children)
         boton.onclick = () => cambiarPreferencias({libre: boton.dataset.valor === 'libre'});

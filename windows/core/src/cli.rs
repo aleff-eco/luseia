@@ -3,6 +3,13 @@ use serde_json::{json, Value};
 
 pub fn ejecutar(args: &[String]) -> Option<i32> {
     let tiene = |f: &str| args.iter().any(|a| a == f);
+    if let Some(i) = args.iter().position(|a| a == "--login") {
+        let Some(id) = args.get(i + 1) else { return Some(1) };
+        return Some(crate::ping::login(id, &renovar::config()).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            1
+        }));
+    }
     if tiene("--statusline") {
         return Some(statusline::ejecutar(args));
     }

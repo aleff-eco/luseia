@@ -302,3 +302,9 @@
 .ai-uso-tab-page {
     padding-top: 6px;
 }
+
+.ai-uso-panel-initials {
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0 2px;
+}

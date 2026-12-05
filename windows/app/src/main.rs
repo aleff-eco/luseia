@@ -3,9 +3,9 @@
 mod icono;
 mod recursos;
 
-use luse_core::{avisos, closego, renovar, rutas, statusline, uso};
+use luse_core::{avisos, closego, cuentas, renovar, rutas, statusline, uso};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,7 +16,6 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_positioner::{Position, WindowExt};
 
 const ANCHO: f64 = 360.0;
-const BANDEJAS: [&str; 3] = ["Claude", "Codex", "LUSE"];
 
 #[derive(Default)]
 struct Compartido {
@@ -25,6 +24,7 @@ struct Compartido {
     bandeja_conocida: AtomicBool,
     closego: Mutex<Option<Arc<AtomicBool>>>,
     muestreo: Mutex<recursos::Muestreo>,
+    bandejas: Mutex<HashSet<String>>,
 }
 
 fn milis() -> u64 {
@@ -73,9 +73,39 @@ fn alternar(app: &AppHandle) {
     }
 }
 
-fn texto_bandeja(nombre: &str, d: &uso::Datos) -> String {
-    let pct = |v: Option<f64>| v.map(|x| format!("{}%", x.round())).unwrap_or_else(|| "–".into());
-    format!("{nombre}: sesión {} · semana {}", pct(d.sesion), pct(d.semana))
+fn crear_bandeja(app: &AppHandle, id: &str, servicio: &str) -> tauri::Result<()> {
+    let abrir = MenuItem::with_id(app, format!("abrir-{id}"), "Abrir LUSE", true, None::<&str>)?;
+    let cerrar = MenuItem::with_id(app, format!("salir-{id}"), "Salir", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&abrir, &cerrar])?;
+    TrayIconBuilder::with_id(id)
+        .icon(icono::dibujar(servicio, None, None, None, false, icono::tema_claro(), false))
+        .tooltip("LUSE")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, evento| {
+            let id = evento.id().as_ref();
+            if id.starts_with("abrir-") {
+                mostrar(app);
+            } else if id.starts_with("salir-") {
+                salir(app.clone());
+            }
+        })
+        .on_tray_icon_event(|bandeja, evento| {
+            let app = bandeja.app_handle();
+            tauri_plugin_positioner::on_tray_event(app, &evento);
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = evento {
+                app.state::<Compartido>().bandeja_conocida.store(true, Ordering::Relaxed);
+                alternar(app);
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn texto_bandeja(detalle: &cuentas::Detalle, d: Option<&uso::Datos>) -> String {
+    let titulo = if d.is_some_and(|datos| datos.multiple) { format!("{} · {}", detalle.servicio, detalle.iniciales) } else { detalle.servicio.clone() };
+    let pct = d.and_then(|datos| datos.sesion).map(|x| format!("{} %", x.round())).unwrap_or_else(|| "–".into());
+    format!("{titulo} — {pct}")
 }
 
 fn actualizar_bandeja(app: &AppHandle, datos: &BTreeMap<String, uso::Datos>) {
@@ -83,22 +113,46 @@ fn actualizar_bandeja(app: &AppHandle, datos: &BTreeMap<String, uso::Datos>) {
     let libre = preferencias["libre"].as_bool().unwrap_or(false);
     let circulo = preferencias["circulo"].as_bool().unwrap_or(false);
     let claro = icono::tema_claro();
-    for nombre in ["Claude", "Codex"] {
-        let Some(t) = app.tray_by_id(nombre) else { continue };
-        match datos.get(nombre) {
-            Some(d) => {
-                let valor = d.sesion.map(|v| if libre { 100.0 - v } else { v });
-                let _ = t.set_icon(Some(icono::dibujar(nombre, valor, d.sesion, claro, circulo)));
-                let _ = t.set_tooltip(Some(texto_bandeja(nombre, d)));
-                let _ = t.set_visible(true);
-            }
-            None => {
-                let _ = t.set_visible(false);
+    let detalles: BTreeMap<_, _> = cuentas::detalles().into_iter().collect();
+    let activas: HashSet<String> = detalles.iter().filter(|(_, detalle)| detalle.activa).map(|(id, _)| id.clone()).collect();
+    let compartido = app.state::<Compartido>();
+    let (obsoletas, nuevas): (Vec<String>, Vec<String>) = {
+        let bandejas = compartido.bandejas.lock().unwrap();
+        (bandejas.difference(&activas).cloned().collect(), activas.difference(&bandejas).cloned().collect())
+    };
+    for id in obsoletas {
+        let _ = app.remove_tray_by_id(&id);
+        compartido.bandejas.lock().unwrap().remove(&id);
+    }
+    for id in nuevas {
+        if let Some(detalle) = detalles.get(&id) {
+            if app.tray_by_id(&id).is_some() || crear_bandeja(app, &id, &detalle.servicio).is_ok() {
+                compartido.bandejas.lock().unwrap().insert(id);
             }
         }
     }
+    for id in &activas {
+        let Some(detalle) = detalles.get(id) else { continue };
+        if let Some(t) = app.tray_by_id(id) {
+            let d = datos.get(id);
+            let valor = d.and_then(|d| d.sesion).map(|v| if libre { 100.0 - v } else { v });
+            let multiple = d.is_some_and(|datos| datos.multiple)
+                || detalles.values().filter(|otra| otra.activa && otra.servicio == detalle.servicio).count() > 1;
+            let _ = t.set_icon(Some(icono::dibujar(
+                &detalle.servicio,
+                valor,
+                d.and_then(|d| d.sesion),
+                Some(&detalle.iniciales),
+                multiple,
+                claro,
+                circulo,
+            )));
+            let _ = t.set_tooltip(Some(texto_bandeja(detalle, d)));
+            let _ = t.set_visible(true);
+        }
+    }
     if let Some(t) = app.tray_by_id("LUSE") {
-        let _ = t.set_icon(Some(icono::dibujar("LUSE", None, None, claro, circulo)));
+        let _ = t.set_icon(Some(icono::dibujar("LUSE", None, None, None, false, claro, circulo)));
         let _ = t.set_visible(datos.is_empty());
     }
 }
@@ -255,45 +309,61 @@ fn avisos_probar() -> Value {
 
 #[tauri::command]
 fn cuentas() -> Value {
-    let cfg = renovar::config();
-    json!(renovar::SERVICIOS
-        .iter()
-        .map(|n| (n.to_string(), json!({
-            "sesion": uso::sesion_iniciada(n),
-            "cli": luse_core::ping::binario(n, &cfg).is_some(),
-            "activa": uso::activa(n),
-        })))
-        .collect::<serde_json::Map<String, Value>>())
+    cuentas::json()
 }
 
 #[tauri::command]
-fn servicios(app: AppHandle, cambios: Value) -> Value {
-    let mut guardados: serde_json::Map<String, Value> = renovar::SERVICIOS
-        .iter()
-        .map(|nombre| (nombre.to_string(), json!(uso::activa(nombre))))
-        .collect();
-    for nombre in renovar::SERVICIOS {
-        if let Some(valor) = cambios.get(nombre).and_then(Value::as_bool) {
-            guardados.insert(nombre.to_string(), json!(valor));
-        }
-    }
-    if guardados.values().filter_map(Value::as_bool).any(|activa| activa) {
-        let _ = rutas::guardar(&rutas::servicios(), &guardados);
-    }
+fn activar_cuentas(app: AppHandle, cambios: Value) -> Value {
+    let resultado = cuentas::activar(&cambios);
     let datos = uso::consultar(false, false);
     actualizar_bandeja(&app, &datos);
     let _ = app.emit("datos", &datos);
     let _ = app.emit("renovar", renovar::estado_json());
     despertar(&app.state::<Compartido>());
-    cuentas()
+    resultado
 }
 
 #[tauri::command]
-fn iniciar_sesion(servicio: String) -> Result<(), String> {
-    if !renovar::SERVICIOS.contains(&servicio.as_str()) {
-        return Err("servicio".into());
+fn agregar_cuenta(app: AppHandle, servicio: String) -> Value {
+    let mut resultado = cuentas::agregar(&servicio);
+    if resultado.ok {
+        if let Some(id) = resultado.id.as_deref() {
+            if let Err(error) = luse_core::ping::iniciar_sesion(id, &renovar::config()) {
+                resultado.ok = false;
+                resultado.mensaje = Some(error);
+            }
+        }
     }
-    luse_core::ping::iniciar_sesion(&servicio, &renovar::config())
+    actualizar_bandeja(&app, &uso::consultar(false, false));
+    despertar(&app.state::<Compartido>());
+    json!(resultado)
+}
+
+#[tauri::command]
+fn eliminar_cuenta(app: AppHandle, id: String) -> Value {
+    let resultado = cuentas::eliminar(&id);
+    let datos = uso::consultar(false, false);
+    actualizar_bandeja(&app, &datos);
+    let _ = app.emit("datos", &datos);
+    let _ = app.emit("renovar", renovar::estado_json());
+    despertar(&app.state::<Compartido>());
+    resultado
+}
+
+#[tauri::command]
+fn usar_cuenta(app: AppHandle, id: String) -> Result<Value, String> {
+    let resultado = cuentas::usar(&id)?;
+    let datos = uso::consultar(false, false);
+    actualizar_bandeja(&app, &datos);
+    let _ = app.emit("datos", &datos);
+    let _ = app.emit("renovar", renovar::estado_json());
+    despertar(&app.state::<Compartido>());
+    Ok(resultado)
+}
+
+#[tauri::command]
+fn iniciar_sesion(id: String) -> Result<(), String> {
+    luse_core::ping::iniciar_sesion(&id, &renovar::config())
 }
 
 #[tauri::command]
@@ -378,7 +448,10 @@ fn main() {
             avisos_config,
             avisos_probar,
             cuentas,
-            servicios,
+            activar_cuentas,
+            agregar_cuenta,
+            eliminar_cuenta,
+            usar_cuenta,
             iniciar_sesion,
             instalar,
             ajustar_alto,
@@ -406,32 +479,7 @@ fn main() {
                 });
             }
 
-            let abrir = MenuItem::with_id(app, "abrir", "Abrir LUSE", true, None::<&str>)?;
-            let cerrar = MenuItem::with_id(app, "salir", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&abrir, &cerrar])?;
-            app.on_menu_event(|app, evento| match evento.id().as_ref() {
-                "abrir" => mostrar(app),
-                "salir" => salir(app.clone()),
-                _ => {}
-            });
-            let claro = icono::tema_claro();
-            let circulo = preferencias_guardadas()["circulo"].as_bool().unwrap_or(false);
-            for nombre in BANDEJAS {
-                TrayIconBuilder::with_id(nombre)
-                    .icon(icono::dibujar(nombre, None, None, claro, circulo))
-                    .tooltip("LUSE")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_tray_icon_event(|bandeja, evento| {
-                        let app = bandeja.app_handle();
-                        tauri_plugin_positioner::on_tray_event(app, &evento);
-                        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = evento {
-                            app.state::<Compartido>().bandeja_conocida.store(true, Ordering::Relaxed);
-                            alternar(app);
-                        }
-                    })
-                    .build(app)?;
-            }
+            crear_bandeja(&handle, "LUSE", "LUSE")?;
             actualizar_bandeja(&handle, &uso::consultar(false, false));
             std::thread::spawn(move || ciclo(handle));
             Ok(())
