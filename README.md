@@ -37,13 +37,14 @@
 
 ## Compatibilidad
 
-| Sistema | Uso | Fresh Start | Close & Go | Configuración y recursos | Cómo aparece |
-|---|:-:|:-:|:-:|:-:|---|
-| **KDE Plasma 6** | ✅ | ✅ | ✅ | ✅ | Widget en el panel |
-| **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
-| **Cinnamon y MATE** | ✅ | ✅ | ✅ | Terminal | Applet de comando |
-| **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | Terminal | Comando para el panel |
-| **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
+| Sistema | Uso | Fresh Start | Close & Go | Avisos | Configuración y recursos | Cómo aparece |
+|---|:-:|:-:|:-:|:-:|:-:|---|
+| **KDE Plasma 6** | ✅ | ✅ | ✅ | ✅ | ✅ | Widget en el panel |
+| **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
+| **Cinnamon y MATE** | ✅ | ✅ | ✅ | ✅ | Terminal | Applet de comando |
+| **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | ✅ | Terminal | Comando para el panel |
+| **Servidor sin escritorio** | ✅ | ✅ | – | ✅ | Terminal | `ai-uso` y `ai-uso avisos` |
+| **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
 
 \* Close & Go ajusta automáticamente KDE, GNOME, XFCE, Cinnamon y MATE; en otros entornos bloquea la suspensión con `systemd-inhibit` o `elogind-inhibit`.
 
@@ -88,13 +89,17 @@ Cuentas: Claude, Codex
 Horario: 06:00 – todo el día · L M X J V
 Ventanas: 06:00–11:00 · 11:00–16:00 · 16:00–21:00 · 21:00–02:00
 Próximo: mañana 06:00
+
+$ ai-uso avisos on
+Avisos: activos
+Tema: luse-4ab1dd81c43fa929208e
 ```
 
-No abre puertos ni interfaces web: todo pasa por la terminal.
+No abre puertos ni interfaces web: todo pasa por la terminal, y con `ai-uso avisos on` recibes en el celular lo que pasa en el servidor.
 
 ### Windows
 
-Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con un anillo por cada IA con sesión iniciada, arranca con Windows y conecta la statusline de Claude Code.
+Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con el porcentaje de cada IA con sesión iniciada (o un anillo, si lo prefieres), arranca con Windows y conecta la statusline de Claude Code.
 
 ## Fresh Start
 
@@ -245,4 +250,4 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 
 ## Créditos y licencia
 
-LUSE se distribuye bajo la [licencia MIT](LICENSE). Los logos proceden de [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](iconos/LICENSE)). Claude es una marca de Anthropic y Codex es una marca de OpenAI; LUSE no está afiliado a ninguna de las dos.
+LUSE se distribuye bajo la [licencia MIT](LICENSE). El logo de LUSE y los iconos de Fresh Start y Close & Go son propios del proyecto, bajo la misma licencia. Los logos de Claude y Codex proceden de [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](iconos/LICENSE)). Los avisos se entregan con [ntfy](https://ntfy.sh), un servicio de terceros que solo se usa si lo activas. Claude es una marca de Anthropic y Codex es una marca de OpenAI; LUSE no está afiliado a ninguna de las dos.
