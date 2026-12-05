@@ -14,6 +14,10 @@ pub struct Cuenta {
     pub servicio: String,
     pub dir: PathBuf,
     pub activa: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    #[serde(default = "verdadero", skip_serializing_if = "es_verdadero")]
+    pub barra: bool,
     #[serde(default, skip_serializing_if = "es_falso")]
     pub creada: bool,
 }
@@ -22,12 +26,15 @@ pub struct Cuenta {
 pub struct Detalle {
     pub servicio: String,
     pub nombre: String,
+    pub original: String,
+    pub alias: Option<String>,
     pub iniciales: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
     pub sesion: bool,
     pub cli: bool,
     pub activa: bool,
+    pub barra: bool,
     pub predeterminada: bool,
 }
 
@@ -40,7 +47,7 @@ pub struct ResultadoAgregar {
     pub mensaje: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Identidad {
     nombre: String,
     plan: Option<String>,
@@ -49,6 +56,14 @@ struct Identidad {
 
 fn es_falso(valor: &bool) -> bool {
     !*valor
+}
+
+fn es_verdadero(valor: &bool) -> bool {
+    *valor
+}
+
+fn verdadero() -> bool {
+    true
 }
 
 pub fn dir_predeterminada(servicio: &str) -> PathBuf {
@@ -82,7 +97,7 @@ pub fn sesion_iniciada(cuenta: &Cuenta) -> bool {
 
 fn candidata(servicio: &str, dir: PathBuf, numero: Option<u32>) -> Cuenta {
     let id = numero.map_or_else(|| servicio.to_string(), |n| format!("{servicio}-{n}"));
-    Cuenta { id, servicio: servicio.to_string(), dir, activa: true, creada: false }
+    Cuenta { id, servicio: servicio.to_string(), dir, activa: true, alias: None, barra: true, creada: false }
 }
 
 fn detectar(home: &Path, predeterminadas: &BTreeMap<String, PathBuf>, servicios: Option<&Value>) -> Vec<Cuenta> {
@@ -225,26 +240,44 @@ fn iniciales_unicas(cuentas: &[Cuenta], identidades: &[Identidad]) -> Vec<String
         .collect()
 }
 
+fn identidad_presentada(cuenta: &Cuenta, mut identidad: Identidad) -> (String, Identidad) {
+    let original = if identidad.nombre.is_empty() { cuenta.id.clone() } else { identidad.nombre.clone() };
+    if let Some(alias) = &cuenta.alias {
+        identidad.nombre = alias.clone();
+        identidad.correo = false;
+    }
+    (original, identidad)
+}
+
 pub fn detalles() -> Vec<(String, Detalle)> {
     let cuentas = lista();
     let cfg = crate::renovar::config();
-    let identidades: Vec<Identidad> = cuentas
+    let identidades_originales: Vec<Identidad> = cuentas
         .iter()
         .map(|cuenta| if cuenta.servicio == "Claude" { identidad_claude(cuenta) } else { identidad_codex(cuenta) })
         .collect();
+    let presentadas: Vec<(String, Identidad)> = cuentas
+        .iter()
+        .zip(identidades_originales)
+        .map(|(cuenta, identidad)| identidad_presentada(cuenta, identidad))
+        .collect();
+    let identidades: Vec<Identidad> = presentadas.iter().map(|(_, identidad)| identidad.clone()).collect();
     let iniciales = iniciales_unicas(&cuentas, &identidades);
     let mut vistas = Vec::new();
-    for ((cuenta, identidad), iniciales) in cuentas.iter().zip(identidades).zip(iniciales) {
+    for ((cuenta, (original, identidad)), iniciales) in cuentas.iter().zip(presentadas).zip(iniciales) {
         vistas.push((
             cuenta.id.clone(),
             Detalle {
                 servicio: cuenta.servicio.clone(),
                 nombre: identidad.nombre,
+                original,
+                alias: cuenta.alias.clone(),
                 iniciales,
                 plan: identidad.plan,
                 sesion: sesion_iniciada(cuenta),
                 cli: ping::binario(&cuenta.servicio, &cfg).is_some(),
                 activa: cuenta.activa,
+                barra: cuenta.barra,
                 predeterminada: predeterminada(cuenta),
             },
         ));
@@ -271,6 +304,53 @@ pub fn activar(cambios: &Value) -> Value {
     json()
 }
 
+fn alias_normalizado(valor: &str) -> Option<String> {
+    let normalizado = valor.split_whitespace().collect::<Vec<_>>().join(" ");
+    let alias = normalizado.chars().take(24).collect::<String>().trim().to_string();
+    (!alias.is_empty()).then_some(alias)
+}
+
+fn aplicar_edicion(cuentas: &mut [Cuenta], cambios: &Value) {
+    for cuenta in cuentas {
+        let Some(cambio) = cambios.get(&cuenta.id).and_then(Value::as_object) else { continue };
+        if let Some(alias) = cambio.get("alias").and_then(Value::as_str) {
+            cuenta.alias = alias_normalizado(alias);
+        }
+        if let Some(barra) = cambio.get("barra").and_then(Value::as_bool) {
+            cuenta.barra = barra;
+        }
+    }
+}
+
+pub fn editar(cambios: &Value) -> Value {
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    aplicar_edicion(&mut cuentas, cambios);
+    let _ = rutas::guardar(&rutas::cuentas(), &cuentas);
+    drop(_candado);
+    json()
+}
+
+fn aplicar_orden(cuentas: &mut [Cuenta], ids: &[String]) {
+    let posiciones: HashMap<&str, usize> = ids
+        .iter()
+        .enumerate()
+        .fold(HashMap::new(), |mut posiciones, (indice, id)| {
+            posiciones.entry(id.as_str()).or_insert(indice);
+            posiciones
+        });
+    cuentas.sort_by_key(|cuenta| posiciones.get(cuenta.id.as_str()).copied().unwrap_or(ids.len()));
+}
+
+pub fn ordenar(ids: &[String]) -> Value {
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    aplicar_orden(&mut cuentas, ids);
+    let _ = rutas::guardar(&rutas::cuentas(), &cuentas);
+    drop(_candado);
+    json()
+}
+
 pub fn agregar(servicio: &str) -> ResultadoAgregar {
     if !["Claude", "Codex"].contains(&servicio) {
         return ResultadoAgregar { ok: false, id: None, mensaje: Some("servicio inválido".into()) };
@@ -290,7 +370,7 @@ pub fn agregar(servicio: &str) -> ResultadoAgregar {
         return ResultadoAgregar { ok: false, id: None, mensaje: Some(error.to_string()) };
     }
     let id = format!("{servicio}-{numero}");
-    cuentas.push(Cuenta { id: id.clone(), servicio: servicio.into(), dir, activa: true, creada: true });
+    cuentas.push(Cuenta { id: id.clone(), servicio: servicio.into(), dir, activa: true, alias: None, barra: true, creada: true });
     if let Err(error) = rutas::guardar(&rutas::cuentas(), &cuentas) {
         return ResultadoAgregar { ok: false, id: None, mensaje: Some(error.to_string()) };
     }
@@ -461,9 +541,7 @@ pub fn usar(id: &str) -> Result<Value, String> {
     if cuenta.servicio == "Claude" {
         intercambiar_oauth(&ruta_identidad_claude(&predeterminada), &ruta_identidad_claude(&cuenta)).map_err(|e| e.to_string())?;
     }
-    let activa = cuentas[posicion].activa;
-    cuentas[posicion].activa = cuentas[posicion_predeterminada].activa;
-    cuentas[posicion_predeterminada].activa = activa;
+    intercambiar_configuracion(&mut cuentas, posicion, posicion_predeterminada);
     intercambiar_clave(&rutas::renovar(), "cuentas", &cuenta.id, &predeterminada.id);
     intercambiar_clave(&rutas::estado(), "cuentas", &cuenta.id, &predeterminada.id);
     quitar_clave(&rutas::uso(), None, &cuenta.id);
@@ -473,6 +551,18 @@ pub fn usar(id: &str) -> Result<Value, String> {
     rutas::guardar(&rutas::cuentas(), &cuentas).map_err(|e| e.to_string())?;
     drop(_candado);
     Ok(json())
+}
+
+fn intercambiar_configuracion(cuentas: &mut [Cuenta], a: usize, b: usize) {
+    let activa = cuentas[a].activa;
+    let alias = cuentas[a].alias.clone();
+    let barra = cuentas[a].barra;
+    cuentas[a].activa = cuentas[b].activa;
+    cuentas[a].alias = cuentas[b].alias.clone();
+    cuentas[a].barra = cuentas[b].barra;
+    cuentas[b].activa = activa;
+    cuentas[b].alias = alias;
+    cuentas[b].barra = barra;
 }
 
 pub fn id_para_dir(servicio: &str, dir: &Path) -> Option<String> {
@@ -537,6 +627,45 @@ mod tests {
     }
 
     #[test]
+    fn genera_iniciales_desde_alias() {
+        let mut cuenta = candidata("Claude", PathBuf::from("a"), None);
+        cuenta.alias = Some("Aleff trabajo".into());
+        let (original, identidad) = identidad_presentada(
+            &cuenta,
+            Identidad { nombre: "aleff@example.com".into(), correo: true, ..Default::default() },
+        );
+        assert_eq!(original, "aleff@example.com");
+        assert_eq!(identidad.nombre, "Aleff trabajo");
+        assert_eq!(iniciales(&identidad, 1), "AT");
+        cuenta.alias = Some("Personal".into());
+        let (_, identidad) = identidad_presentada(&cuenta, Identidad::default());
+        assert_eq!(iniciales(&identidad, 1), "PE");
+    }
+
+    #[test]
+    fn ordena_ids_y_conserva_faltantes() {
+        let mut cuentas = vec![
+            candidata("Claude", PathBuf::from("a"), None),
+            candidata("Codex", PathBuf::from("b"), None),
+            candidata("Claude", PathBuf::from("c"), Some(2)),
+        ];
+        aplicar_orden(&mut cuentas, &["Claude-2".into(), "desconocida".into()]);
+        assert_eq!(cuentas.iter().map(|cuenta| cuenta.id.as_str()).collect::<Vec<_>>(), vec!["Claude-2", "Claude", "Codex"]);
+    }
+
+    #[test]
+    fn usar_intercambia_alias_y_barra() {
+        let mut cuentas = vec![candidata("Claude", PathBuf::from("a"), None), candidata("Claude", PathBuf::from("b"), Some(2))];
+        cuentas[0].activa = false;
+        cuentas[0].alias = Some("Trabajo".into());
+        cuentas[0].barra = false;
+        cuentas[1].alias = Some("Personal".into());
+        intercambiar_configuracion(&mut cuentas, 0, 1);
+        assert_eq!((cuentas[0].activa, cuentas[0].alias.as_deref(), cuentas[0].barra), (true, Some("Personal"), true));
+        assert_eq!((cuentas[1].activa, cuentas[1].alias.as_deref(), cuentas[1].barra), (false, Some("Trabajo"), false));
+    }
+
+    #[test]
     fn ids_predeterminados_son_compatibles() {
         assert_eq!(candidata("Claude", PathBuf::from("a"), None).id, "Claude");
         assert_eq!(candidata("Codex", PathBuf::from("b"), None).id, "Codex");
@@ -559,7 +688,15 @@ mod tests {
     #[test]
     fn agrega_y_elimina_en_lista() {
         let mut cuentas = vec![candidata("Claude", PathBuf::from(".claude"), None)];
-        cuentas.push(Cuenta { id: "Claude-2".into(), servicio: "Claude".into(), dir: PathBuf::from(".claude-2"), activa: true, creada: true });
+        cuentas.push(Cuenta {
+            id: "Claude-2".into(),
+            servicio: "Claude".into(),
+            dir: PathBuf::from(".claude-2"),
+            activa: true,
+            alias: None,
+            barra: true,
+            creada: true,
+        });
         assert_eq!(cuentas.len(), 2);
         cuentas.retain(|cuenta| cuenta.id != "Claude-2");
         assert_eq!(cuentas.iter().map(|cuenta| cuenta.id.as_str()).collect::<Vec<_>>(), vec!["Claude"]);

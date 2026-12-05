@@ -1,5 +1,6 @@
 use crate::{avisos, cuentas, rutas};
 use chrono::DateTime;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -37,7 +38,12 @@ pub struct Datos {
     pub iniciales: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub multiple: bool,
+    pub barra: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub etiqueta: String,
 }
+
+pub type DatosCuentas = IndexMap<String, Datos>;
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
@@ -165,7 +171,7 @@ fn vencidas(mut d: Datos, ahora: f64) -> Datos {
     d
 }
 
-pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
+pub fn consultar(red: bool, forzar: bool) -> DatosCuentas {
     let candado = if red { rutas::intentar_candado("uso.lock") } else { None };
     let red = red && candado.is_some();
     let prev: BTreeMap<String, Datos> = rutas::leer_como(&rutas::uso());
@@ -226,25 +232,32 @@ pub fn consultar(red: bool, forzar: bool) -> BTreeMap<String, Datos> {
         *total.entry(cuenta.servicio.clone()).or_default() += 1;
         total
     });
-    datos
-        .into_iter()
-        .map(|(id, d)| {
+    let mut resultado = DatosCuentas::new();
+    for cuenta in lista {
+        let id = cuenta.id;
+        if let Some(d) = datos.remove(&id) {
             let viejo = ahora - d.actualizado.unwrap_or(0.0) > VIEJO;
             let detalle = detalles.get(&id);
             let servicio = detalle.map(|d| d.servicio.clone()).unwrap_or_default();
-            (
+            let multiple = multiples.get(&servicio).copied().unwrap_or_default() > 1;
+            let iniciales = detalle.map(|d| d.iniciales.clone()).unwrap_or_default();
+            let etiqueta = if multiple { format!("{servicio} · {iniciales}") } else { servicio.clone() };
+            resultado.insert(
                 id,
                 Datos {
                     viejo,
                     nombre: detalle.map(|d| d.nombre.clone()).unwrap_or_default(),
-                    iniciales: detalle.map(|d| d.iniciales.clone()).unwrap_or_default(),
-                    multiple: multiples.get(&servicio).copied().unwrap_or_default() > 1,
+                    iniciales,
+                    multiple,
+                    barra: cuenta.barra,
+                    etiqueta,
                     servicio,
                     ..vencidas(d, ahora)
                 },
-            )
-        })
-        .collect()
+            );
+        }
+    }
+    resultado
 }
 
 pub fn recibir(rl: &Value, visto: Option<f64>) {

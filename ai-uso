@@ -282,10 +282,13 @@ def identidad(c):
             j = {}
         nombre, correo = j.get("name"), j.get("email")
         plan = ((j.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type") or "").capitalize() or None
-    palabras = [p for p in (nombre or "").split() if p[:1].isalnum()]
+    original = nombre or correo or c["id"]
+    alias = c.get("alias")
+    palabras = [p for p in (alias or nombre or "").split() if p[:1].isalnum()]
     letras = "".join(p[0] for p in palabras[:2]) if len(palabras) > 1 else \
         re.sub(r"[^A-Za-z0-9]", "", palabras[0] if palabras else (correo or "").split("@")[0])[:2]
-    return {"nombre": nombre or correo or c["id"], "iniciales": letras.upper() or c["id"][-2:], "plan": plan}
+    return {"nombre": alias or original, "original": original, "alias": alias,
+            "iniciales": letras.upper() or c["id"][-2:], "plan": plan}
 
 
 def cuentas_info():
@@ -298,7 +301,8 @@ def cuentas_info():
         if vistas[clave] > 1:
             i["iniciales"] += str(vistas[clave])
         info[c["id"]] = {"servicio": c["servicio"], **i, "sesion": sesion_iniciada(c), "cli": bool(binario(c["servicio"], cfg)),
-                         "activa": c.get("activa", True), "predeterminada": predeterminada(c)}
+                         "activa": c.get("activa", True), "barra": c.get("barra", True),
+                         "predeterminada": predeterminada(c)}
     for c in info.values():
         c["multiple"] = sum(x["servicio"] == c["servicio"] and x["activa"] for x in info.values()) > 1
         c["etiqueta"] = f"{c['servicio']} · {c['iniciales']}" if c["multiple"] else c["servicio"]
@@ -313,6 +317,38 @@ def activar_cuentas(cambios):
         if config()["activo"]:
             activar(True)
     return cuentas_info()
+
+
+def editar_cuentas(cambios):
+    lista = []
+    for c in lista_cuentas():
+        cambio = cambios.get(c["id"]) if isinstance(cambios.get(c["id"]), dict) else {}
+        c = dict(c)
+        if isinstance(cambio.get("alias"), str):
+            alias = " ".join(cambio["alias"].split())[:24].strip()
+            c.pop("alias", None)
+            c.update({"alias": alias} if alias else {})
+        if isinstance(cambio.get("barra"), bool):
+            c.pop("barra", None)
+            c.update({} if cambio["barra"] else {"barra": False})
+        lista.append(c)
+    guardar(CUENTAS, lista)
+    return cuentas_info()
+
+
+def ordenar_cuentas(ids):
+    lista = lista_cuentas()
+    orden = [i for i in dict.fromkeys(ids) if isinstance(i, str)]
+    guardar(CUENTAS, sorted(lista, key=lambda c: orden.index(c["id"]) if c["id"] in orden else len(orden)))
+    return cuentas_info()
+
+
+def mover_cuenta(cid, paso):
+    ids = [c["id"] for c in lista_cuentas()]
+    i = ids.index(cid)
+    j = max(0, min(len(ids) - 1, i + paso))
+    ids[i], ids[j] = ids[j], ids[i]
+    return ordenar_cuentas(ids)
 
 
 def entorno_cuenta(c, ruta=None):
@@ -417,9 +453,10 @@ def usar_cuenta(cid):
                 d["oauthAccount"] = o
             guardar(r, d)
     lista = lista_cuentas()
-    activas = {x["id"]: x.get("activa", True) for x in lista}
-    guardar(CUENTAS, [{**x, "activa": activas[c["id"] if x["id"] == base["id"] else base["id"]]}
-                      if x["id"] in (base["id"], c["id"]) else x for x in lista])
+    por_id, otra, campos = {x["id"]: x for x in lista}, {base["id"]: c["id"], c["id"]: base["id"]}, ("activa", "alias", "barra")
+    guardar(CUENTAS, [{**{k: v for k, v in x.items() if k not in campos},
+                       **{k: v for k, v in por_id[otra[x["id"]]].items() if k in campos}}
+                      if x["id"] in otra else x for x in lista])
     cfg = olvidar(base["id"], c["id"])
     elegidas = cfg.get("cuentas") or {}
     if base["id"] in elegidas or c["id"] in elegidas:
@@ -905,6 +942,7 @@ def comando_cuentas(args):
             marcas = [tx("principal", "main")] if c["predeterminada"] else []
             marcas += [] if c["activa"] else [tx("desactivada", "off")]
             marcas += [] if c["sesion"] else [tx("sin sesión", "signed out")]
+            marcas += [] if c["barra"] else [tx("oculta", "hidden")]
             print(f"{i:<12} {c['iniciales']:<4} {c['nombre']}" + (f" · {c['plan']}" if c["plan"] else "")
                   + (f"  ({', '.join(marcas)})" if marcas else ""))
         return 0
@@ -913,8 +951,15 @@ def comando_cuentas(args):
         return comando_login([r["id"]]) if r.get("ok") else (print(r["mensaje"], file=sys.stderr) or 1)
     if accion == "login" and cid:
         return comando_login([cid])
+    if accion in ("nombre", "rename") and cid and cuenta(cid):
+        editar_cuentas({cid: {"alias": " ".join(args[2:])}})
+        return comando_cuentas([])
     acciones = {"eliminar": eliminar_cuenta, "remove": eliminar_cuenta, "usar": usar_cuenta, "use": usar_cuenta,
                 "on": lambda i: {"ok": True, "cuentas": activar_cuentas({i: True})},
+                "mostrar": lambda i: {"ok": True, "cuentas": editar_cuentas({i: {"barra": True}})},
+                "ocultar": lambda i: {"ok": True, "cuentas": editar_cuentas({i: {"barra": False}})},
+                "subir": lambda i: {"ok": True, "cuentas": mover_cuenta(i, -1)},
+                "bajar": lambda i: {"ok": True, "cuentas": mover_cuenta(i, 1)},
                 "off": lambda i: {"ok": activar_cuentas({i: False})[i]["activa"] is False,
                                   "mensaje": tx("Debe quedar al menos una cuenta activa", "At least one account must stay on")}}
     if accion in acciones and cid and cuenta(cid):
@@ -923,8 +968,10 @@ def comando_cuentas(args):
             print(r.get("mensaje"), file=sys.stderr)
             return 1
         return comando_cuentas([])
-    print(tx("Uso: ai-uso cuentas [agregar claude|codex] [login|usar|eliminar|on|off <id>]",
-             "Usage: ai-uso cuentas [agregar claude|codex] [login|usar|eliminar|on|off <id>]"), file=sys.stderr)
+    print(tx("Uso: ai-uso cuentas [agregar claude|codex] [nombre <id> [texto]] "
+             "[login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]",
+             "Usage: ai-uso cuentas [agregar claude|codex] [nombre <id> [text]] "
+             "[login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]"), file=sys.stderr)
     return 2
 
 
@@ -1487,17 +1534,19 @@ def ejecutar():
         return print(json.dumps(renovar_config(sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}")))
     if "--cuentas" in sys.argv:
         return print(json.dumps(cuentas_info()))
-    for bandera, fn in (("--activar-cuentas", activar_cuentas), ("--agregar-cuenta", agregar_cuenta),
+    tipos = {"--activar-cuentas": dict, "--editar-cuentas": dict, "--ordenar-cuentas": list}
+    for bandera, fn in (("--activar-cuentas", activar_cuentas), ("--editar-cuentas", editar_cuentas),
+                        ("--ordenar-cuentas", ordenar_cuentas), ("--agregar-cuenta", agregar_cuenta),
                         ("--eliminar-cuenta", eliminar_cuenta), ("--usar-cuenta", usar_cuenta)):
         if bandera in sys.argv:
             i = sys.argv.index(bandera)
             valor = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
-            if bandera == "--activar-cuentas":
+            if bandera in tipos:
                 try:
                     valor = json.loads(valor)
                 except ValueError:
-                    valor = {}
-                valor = valor if isinstance(valor, dict) else {}
+                    valor = None
+                valor = valor if isinstance(valor, tipos[bandera]) else tipos[bandera]()
             return print(json.dumps(fn(valor)))
     if "--iniciar-sesion" in sys.argv:
         i = sys.argv.index("--iniciar-sesion")
@@ -1579,8 +1628,8 @@ def consultar(red=True):
             datos[nombre] = {**anterior, "fallo": ahora, "fallos": fallos + 1, "reintentar": ahora + espera(e, fallos),
                              "codigo": getattr(e, "code", None)}
     info = cuentas_info()
-    datos = {n: {**d, **{k: info[n][k] for k in ("servicio", "nombre", "iniciales", "multiple", "etiqueta")}}
-             for n, d in datos.items() if n in info}
+    datos = {n: {**datos[n], **{k: info[n][k] for k in ("servicio", "nombre", "iniciales", "multiple", "etiqueta", "barra")}}
+             for n in info if n in datos}
     if red:
         guardar(CACHE, datos)
         revisar_avisos(prev, datos)

@@ -184,6 +184,9 @@ En la misma pestaña eliges los umbrales de uso y de qué eventos quieres entera
 Puedes usar LUSE con una sola cuenta o con varias: por ejemplo, tres de Claude y ninguna de Codex. Cada cuenta vive en su propia carpeta (`~/.claude-2`, `~/.codex-2`…), como ya lo admiten las CLI oficiales con `CLAUDE_CONFIG_DIR` y `CODEX_HOME`.
 
 - **Iniciales automáticas**: salen del nombre de la cuenta (Aleff Espinosa → AE) o del correo, y aparecen junto al icono cuando tienes más de una del mismo servicio.
+- **Cambiar nombre**: con el lápiz pones el nombre con que se muestra la cuenta («Aleff trabajo» → AT). Útil si tus cuentas se llaman igual. Déjalo vacío para volver al automático.
+- **Ordenar**: con las flechas eliges el orden de las cuentas en la barra, el dashboard y Fresh Start.
+- **Mostrar u ocultar en la barra**: con el ojo quitas una cuenta de la barra sin dejar de consultarla; sigue en el dashboard, en Fresh Start y en los avisos. Si ocultas todas, la barra muestra solo el logo de LUSE.
 - **Añadir**: en **Configuración › General › Añadir cuenta** (o `ai-uso cuentas agregar claude`) se abre el inicio de sesión con su QR.
 - **Usar**: hace que `claude` o `codex` en tu terminal usen esa cuenta. Cierra Claude Code o Codex antes de cambiar.
 - **Eliminar**: cierra la sesión con el logout oficial, borra la carpeta que creó LUSE y la quita del panel, del Fresh Start y de los avisos.
@@ -194,6 +197,10 @@ $ ai-uso cuentas
 Claude       AE   Aleff Espinosa · Max  (principal)
 Claude-2     MR   Mario Ruiz · Pro
 Claude-3     AT   Ana Torres · Max
+
+$ ai-uso cuentas nombre Claude-2 Aleff trabajo
+$ ai-uso cuentas ocultar Claude-3
+$ ai-uso cuentas subir Claude-2
 ```
 
 ## Recursos
@@ -235,6 +242,7 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `ai-uso login [claude\|codex\|<cuenta>]` | Inicia sesión desde la terminal con QR, también por SSH y sin navegador |
 | `ai-uso cuentas` | Lista tus cuentas con sus iniciales y plan |
 | `ai-uso cuentas agregar\|usar\|eliminar\|on\|off …` | Añade una cuenta, la hace la de la terminal, cierra su sesión o la activa y desactiva |
+| `ai-uso cuentas nombre\|mostrar\|ocultar\|subir\|bajar <id> …` | Cambia el nombre que se muestra, la muestra u oculta en la barra o la reordena |
 | `ai-uso avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
 | `ai-uso --recursos` | Consumo de LUSE en la última hora |
 | `ai-uso --restablecer` | Vuelve a los valores de fábrica |
@@ -264,6 +272,11 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 ```
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al publicar una etiqueta `v*` crea el release con el instalador.
+
+## Novedades de la 1.2.2
+
+- **Cambia el nombre** con que se muestra cada cuenta; las iniciales salen del nuevo nombre.
+- **Ordena** las cuentas y elige cuáles **se muestran en la barra**. Si ocultas todas, queda solo el logo de LUSE.
 
 ## Novedades de la 1.2.1
 

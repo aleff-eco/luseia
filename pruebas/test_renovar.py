@@ -111,6 +111,20 @@ class Cuentas(unittest.TestCase):
         self.assertEqual(ai.leer(os.path.join(self.tmp, ".claude", ".credentials.json"), "claudeAiOauth", "accessToken"),
                          ".claude-2")
 
+    def test_alias_orden_y_barra(self):
+        self.claude(".claude", "Aleff", global_=True)
+        self.claude(".claude-2", "Aleff")
+        info = ai.editar_cuentas({"Claude-2": {"alias": "  Aleff   trabajo ", "barra": False}, "Otro": {"alias": "x"}})
+        self.assertEqual((info["Claude-2"]["nombre"], info["Claude-2"]["iniciales"], info["Claude-2"]["original"]),
+                         ("Aleff trabajo", "AT", "Aleff"))
+        self.assertFalse(info["Claude-2"]["barra"])
+        self.assertEqual(list(ai.ordenar_cuentas(["Claude-2", "x"])), ["Claude-2", "Claude"])
+        self.assertTrue(ai.usar_cuenta("Claude-2")["ok"])
+        info = ai.cuentas_info()
+        self.assertEqual((info["Claude"]["alias"], info["Claude"]["barra"], info["Claude-2"]["alias"]),
+                         ("Aleff trabajo", False, None))
+        self.assertEqual(ai.editar_cuentas({"Claude": {"alias": " "}})["Claude"]["nombre"], "Aleff")
+
     def test_qr(self):
         m = ai.qr("https://ejemplo.com/" + "x" * 300)
         self.assertEqual(len(m), 17 + 4 * 11)
