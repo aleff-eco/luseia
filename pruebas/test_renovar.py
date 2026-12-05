@@ -30,6 +30,13 @@ class Siguiente(unittest.TestCase):
 
 
 class Validar(unittest.TestCase):
+    def setUp(self):
+        self.lista = ai.lista_cuentas
+        ai.lista_cuentas = lambda: [{"id": "Claude"}, {"id": "Codex"}]
+
+    def tearDown(self):
+        ai.lista_cuentas = self.lista
+
     def test_rechaza_valores_invalidos(self):
         cfg = ai.validar({"desde": 20, "hasta": 8, "dias": [9], "activo": "si", "cuentas": {"Otro": True}}, ai.BASE)
         self.assertEqual({k: cfg[k] for k in ("desde", "hasta", "dias", "activo")},

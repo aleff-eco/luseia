@@ -50,7 +50,8 @@ T = TEXTOS["es" if IDIOMA.startswith("es") else "en"]
 
 def leer(ruta, *claves):
     try:
-        d = json.load(open(ruta))
+        with open(ruta) as f:
+            d = json.load(f)
         for c in claves:
             d = d[c]
         return d or None
@@ -1545,10 +1546,7 @@ def uso():
 
 
 def consultar(red=True):
-    try:
-        prev = json.load(open(CACHE))
-    except (OSError, ValueError):
-        prev = {}
+    prev = leer(CACHE) or {}
     datos = {}
     ahora = time.time()
     forzar = bool({"--forzar", "--force"} & set(sys.argv))
