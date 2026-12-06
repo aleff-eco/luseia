@@ -91,12 +91,16 @@ const TEXTOS = {
         recursos: 'Recursos',
         restablecer: 'Restablecer',
         confirmar: 'Confirmar',
-        usar: 'Usar',
-        eliminar: 'Eliminar',
-        subir: 'Subir',
-        bajar: 'Bajar',
+        arrastrar: 'Arrastrar para ordenar',
         mostrarBarra: 'Mostrar en la barra',
+        ocultarBarra: 'Ocultar de la barra',
         renombrar: 'Cambiar nombre',
+        usarTerminal: 'Usar en la terminal',
+        quitar: 'Cerrar sesión y quitar',
+        quitarPregunta: '¿Cerrar sesión y quitar la cuenta?',
+        quitarBoton: 'Quitar',
+        cancelar: 'Cancelar',
+        masOpciones: 'Más opciones',
         cuentasTitulo: 'Cuentas',
         anadirCuenta: 'Añadir cuenta',
         sinSesion: 'Sin sesión',
@@ -174,12 +178,16 @@ const TEXTOS = {
         recursos: 'Resources',
         restablecer: 'Reset',
         confirmar: 'Confirm',
-        usar: 'Use',
-        eliminar: 'Remove',
-        subir: 'Move up',
-        bajar: 'Move down',
+        arrastrar: 'Drag to reorder',
         mostrarBarra: 'Show in panel',
+        ocultarBarra: 'Hide from panel',
         renombrar: 'Rename',
+        usarTerminal: 'Use in terminal',
+        quitar: 'Sign out and remove',
+        quitarPregunta: 'Sign out and remove this account?',
+        quitarBoton: 'Remove',
+        cancelar: 'Cancel',
+        masOpciones: 'More options',
         cuentasTitulo: 'Accounts',
         anadirCuenta: 'Add account',
         sinSesion: 'Signed out',
@@ -833,50 +841,69 @@ class UsageIndicator extends PanelMenu.Button {
         const activas = ids.filter(id => this._cuentas[id].activa !== false).length;
         for (const [indice, id] of ids.entries()) {
             const info = this._cuentas[id];
-            const fila = new St.BoxLayout({vertical: true, x_expand: true});
+            const fila = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-account'});
             const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
-            const acciones = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-account-actions'});
-            const logo = new St.Icon({gicon: icono(`${(info.servicio ?? id).toLowerCase()}-symbolic`), icon_size: PANEL_LOGO_SIZE,
-                y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-logo'});
+            const asa = new St.Bin({reactive: true, can_focus: true, track_hover: true, accessible_name: T.arrastrar,
+                style_class: 'ai-uso-drag-handle', y_align: Clutter.ActorAlign.CENTER,
+                child: new St.Icon({icon_name: 'list-drag-handle-symbolic', icon_size: 16})});
+            asa.connect('button-press-event', () => {
+                this._arrastrar(asa, indice, ids);
+                return Clutter.EVENT_STOP;
+            });
+            asa.connect('key-press-event', (_actor, event) => {
+                const paso = {[Clutter.KEY_Up]: -1, [Clutter.KEY_Down]: 1}[event.get_key_symbol()];
+                if (!paso || indice + paso < 0 || indice + paso >= ids.length)
+                    return Clutter.EVENT_PROPAGATE;
+                this._ordenar(ids, indice, indice + paso);
+                return Clutter.EVENT_STOP;
+            });
+            line.add_child(asa);
+            const avatar = new St.Bin({style_class: 'ai-uso-avatar', y_align: Clutter.ActorAlign.CENTER,
+                child: new St.Label({text: info.iniciales ?? '', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER})});
+            avatar.opacity = info.activa === false ? 128 : 255;
             const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-            const title = new St.Label({text: `${info.servicio ?? id}  ${info.iniciales ?? ''}`});
+            const title = new St.Label({text: info.nombre ?? id});
+            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
             identity.add_child(title);
+            const detalle = new St.BoxLayout({style_class: 'ai-uso-account-detail'});
             const status = new St.Label({
-                text: info.sesion ? `${info.nombre ?? ''}${info.plan ? ` · ${info.plan}` : ''}` : T.sinSesion,
+                text: [info.servicio ?? id, info.sesion ? info.plan : T.sinSesion].filter(Boolean).join(' · '),
                 style_class: 'ai-uso-note',
             });
-            status.clutter_text.ellipsize = Pango.EllipsizeMode.END;
             status.opacity = 178;
-            identity.add_child(status);
-            line.add_child(logo);
-            line.add_child(identity);
-            const accion = (label, cb) => {
-                const chip = new St.Button({label, can_focus: true, style_class: 'ai-uso-chip', y_align: Clutter.ActorAlign.CENTER});
-                chip.connect('clicked', cb);
-                acciones.add_child(chip);
-                return chip;
-            };
-            const boton = (iconName, nombre, cb) => {
-                const control = new St.Button({can_focus: true, accessible_name: nombre, style_class: 'ai-uso-icon-button',
-                    child: new St.Icon({icon_name: iconName, icon_size: 16})});
-                control.connect('clicked', cb);
-                acciones.add_child(control);
-                return control;
-            };
-            for (const [iconName, nombre, paso] of [['go-up-symbolic', T.subir, -1], ['go-down-symbolic', T.bajar, 1]]) {
-                const destino = indice + paso;
-                const flecha = boton(iconName, nombre, () => {
-                    const orden = [...ids];
-                    orden.splice(destino, 0, orden.splice(indice, 1)[0]);
-                    this._cuentaAccion('--ordenar-cuentas', JSON.stringify(orden));
-                });
-                flecha.reactive = destino >= 0 && destino < ids.length;
-                flecha.opacity = flecha.reactive ? 255 : 90;
+            detalle.add_child(status);
+            if (info.barra === false) {
+                const oculta = new St.Icon({icon_name: 'view-conceal-symbolic', icon_size: 12, y_align: Clutter.ActorAlign.CENTER});
+                oculta.opacity = 178;
+                detalle.add_child(oculta);
             }
-            boton(info.barra === false ? 'view-conceal-symbolic' : 'view-reveal-symbolic', T.mostrarBarra,
-                () => this._cuentaAccion('--editar-cuentas', JSON.stringify({[id]: {barra: info.barra === false}}))).opacity =
-                info.barra === false ? 150 : 255;
-            boton('document-edit-symbolic', T.renombrar, () => {
+            identity.add_child(detalle);
+            line.add_child(avatar);
+            line.add_child(identity);
+            const toggle = new PopupMenu.Switch(info.activa !== false);
+            toggle.reactive = false;
+            const button = new St.Button({
+                can_focus: true,
+                reactive: !(info.activa !== false && activas < 2),
+                accessible_name: info.etiqueta ?? id,
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'ai-uso-switch-button',
+                child: toggle,
+            });
+            button.opacity = button.reactive ? 255 : 128;
+            button.connect('clicked', () => this._cuentaAccion('--activar-cuentas', JSON.stringify({[id]: info.activa === false})));
+            line.add_child(button);
+            const mas = new St.Button({can_focus: true, accessible_name: T.masOpciones, style_class: 'ai-uso-icon-button',
+                y_align: Clutter.ActorAlign.CENTER, child: new St.Icon({icon_name: 'view-more-symbolic', icon_size: 16})});
+            mas.connect('clicked', () => {
+                this._menuCuenta = this._menuCuenta === id ? null : id;
+                this._confirmarCuenta = null;
+                this._syncCuentas();
+            });
+            line.add_child(mas);
+            fila.add_child(line);
+
+            const renombrar = () => {
                 const entry = new St.Entry({text: info.alias ?? '', hint_text: info.original ?? '', can_focus: true, x_expand: true});
                 entry.clutter_text.max_length = 24;
                 identity.replace_child(title, entry);
@@ -899,41 +926,103 @@ class UsageIndicator extends PanelMenu.Button {
                 });
                 entry.grab_key_focus();
                 entry.clutter_text.set_selection(0, -1);
-            });
-            acciones.add_child(new St.Widget({x_expand: true}));
-            if (!info.sesion)
-                accion(T.iniciarSesionBoton, () => this._login(id));
-            else if (!info.predeterminada && ids.some(o => this._cuentas[o].servicio === info.servicio && this._cuentas[o].predeterminada))
-                accion(T.usar, () => this._cuentaAccion('--usar-cuenta', id));
-            const borrar = accion(T.eliminar, () => {
-                if (borrar.label === T.confirmar) {
-                    this._cuentaAccion('--eliminar-cuenta', id);
-                } else {
-                    borrar.label = T.confirmar;
-                    GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
-                        if (!borrar.is_finalized?.() && borrar.get_parent())
-                            borrar.label = T.eliminar;
-                        return GLib.SOURCE_REMOVE;
+            };
+            if (this._menuCuenta === id) {
+                const menu = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-account-menu'});
+                const opcion = (icon, texto, cb, activo = true) => {
+                    const contenido = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-account-menu-item-box'});
+                    contenido.add_child(new St.Icon({icon_name: icon, icon_size: 16, y_align: Clutter.ActorAlign.CENTER}));
+                    contenido.add_child(new St.Label({text: texto, y_align: Clutter.ActorAlign.CENTER}));
+                    const item = new St.Button({can_focus: true, reactive: activo, x_expand: true, style_class: 'ai-uso-account-menu-item', child: contenido});
+                    item.opacity = activo ? 255 : 97;
+                    item.connect('clicked', () => {
+                        this._menuCuenta = null;
+                        cb();
                     });
-                }
-            });
-            const toggle = new PopupMenu.Switch(info.activa !== false);
-            toggle.reactive = false;
-            const button = new St.Button({
-                can_focus: true,
-                reactive: !(info.activa !== false && activas < 2),
-                accessible_name: info.etiqueta ?? id,
-                y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'ai-uso-switch-button',
-                child: toggle,
-            });
-            button.opacity = button.reactive ? 255 : 128;
-            button.connect('clicked', () => this._cuentaAccion('--activar-cuentas', JSON.stringify({[id]: info.activa === false})));
-            line.add_child(button);
-            fila.add_child(line);
-            fila.add_child(acciones);
+                    menu.add_child(item);
+                };
+                opcion('document-edit-symbolic', T.renombrar, () => {
+                    this._renombrarCuenta = id;
+                    this._syncCuentas();
+                });
+                opcion(info.barra === false ? 'view-reveal-symbolic' : 'view-conceal-symbolic', info.barra === false ? T.mostrarBarra : T.ocultarBarra,
+                    () => this._cuentaAccion('--editar-cuentas', JSON.stringify({[id]: {barra: info.barra === false}})));
+                menu.add_child(new St.Widget({style_class: 'ai-uso-account-menu-separator', x_expand: true}));
+                if (!info.sesion)
+                    opcion('avatar-default-symbolic', T.iniciarSesionBoton, () => this._login(id));
+                else if (!info.predeterminada && ids.some(o => this._cuentas[o].servicio === info.servicio && this._cuentas[o].predeterminada))
+                    opcion('utilities-terminal-symbolic', T.usarTerminal, () => this._cuentaAccion('--usar-cuenta', id));
+                opcion('system-log-out-symbolic', T.quitar, () => {
+                    this._confirmarCuenta = id;
+                    this._syncCuentas();
+                });
+                fila.add_child(menu);
+            }
+
+            if (this._confirmarCuenta === id) {
+                const confirmar = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-account-confirm'});
+                const pregunta = new St.Label({text: T.quitarPregunta, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-note'});
+                pregunta.clutter_text.line_wrap = true;
+                confirmar.add_child(pregunta);
+                const boton = (texto, cb) => {
+                    const b = new St.Button({label: texto, can_focus: true, style_class: 'ai-uso-chip', y_align: Clutter.ActorAlign.CENTER});
+                    b.connect('clicked', cb);
+                    confirmar.add_child(b);
+                };
+                boton(T.cancelar, () => {
+                    this._confirmarCuenta = null;
+                    this._syncCuentas();
+                });
+                boton(T.quitarBoton, () => {
+                    this._confirmarCuenta = null;
+                    this._cuentaAccion('--eliminar-cuenta', id);
+                });
+                fila.add_child(confirmar);
+            }
             this._accountsBox.add_child(fila);
+            if (this._renombrarCuenta === id) {
+                this._renombrarCuenta = null;
+                renombrar();
+            }
         }
+    }
+
+    _ordenar(ids, origen, destino) {
+        const orden = [...ids];
+        orden.splice(destino, 0, orden.splice(origen, 1)[0]);
+        this._cuentaAccion('--ordenar-cuentas', JSON.stringify(orden));
+    }
+
+    _arrastrar(asa, origen, ids) {
+        const filas = this._accountsBox.get_children();
+        let destino = origen;
+        filas[origen].opacity = 128;
+        const marcar = () => filas.forEach((fila, i) => {
+            const util = destino !== origen && destino !== origen + 1;
+            fila.remove_style_class_name('ai-uso-drop-before');
+            fila.remove_style_class_name('ai-uso-drop-after');
+            if (util && destino === i)
+                fila.add_style_class_name('ai-uso-drop-before');
+            if (util && destino === filas.length && i === filas.length - 1)
+                fila.add_style_class_name('ai-uso-drop-after');
+        });
+        const mover = asa.connect('motion-event', (_actor, event) => {
+            const [, y] = event.get_coords();
+            destino = filas.filter(fila => y > fila.get_transformed_position()[1] + fila.height / 2).length;
+            marcar();
+            return Clutter.EVENT_STOP;
+        });
+        const soltar = asa.connect('button-release-event', () => {
+            asa.disconnect(mover);
+            asa.disconnect(soltar);
+            filas[origen].opacity = 255;
+            const final = destino > origen ? destino - 1 : destino;
+            destino = origen;
+            marcar();
+            if (final !== origen)
+                this._ordenar(ids, origen, final);
+            return Clutter.EVENT_STOP;
+        });
     }
 
     _cuentaAccion(bandera, valor) {

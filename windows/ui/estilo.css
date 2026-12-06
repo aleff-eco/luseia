@@ -111,20 +111,33 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .fila-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fila-texto strong { font-weight: 600; }
 .fila-texto small { color: var(--suave); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cuenta-fila { display: flex; flex-direction: column; gap: 4px; }
-.cuenta-principal { display: flex; align-items: center; gap: 12px; min-height: 32px; }
-.cuenta-logo { position: relative; flex: none; }
-.cuenta-iniciales { position: absolute; right: -4px; bottom: -3px; min-width: 14px; padding: 0 2px; border-radius: 5px; background: var(--fondo); color: var(--suave); font-size: 8px; font-weight: 700; line-height: 11px; text-align: center; }
+.cuenta-fila { display: flex; flex-direction: column; gap: 4px; border-block: 2px solid transparent; transition: opacity var(--duracion) ease-out; }
+.cuenta-fila.arrastrando { opacity: 0.5; }
+.cuenta-fila.soltar-antes { border-top-color: var(--acento); }
+.cuenta-fila.soltar-despues { border-bottom-color: var(--acento); }
+.asa { flex: none; width: 20px; height: 32px; margin-right: -4px; display: grid; place-items: center; border-radius: 6px; color: var(--suave); cursor: grab; touch-action: none; }
+.asa:hover { background: var(--pista); color: var(--texto); }
+.asa:active { cursor: grabbing; }
+.cuenta-principal { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.cuenta-avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in oklch, var(--acento) 22%, transparent); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; transition: opacity var(--duracion) ease-out; }
+.cuenta-avatar.apagada { opacity: 0.5; }
+.cuenta-detalle { display: flex; align-items: center; gap: 6px; }
+.cuenta-detalle svg { width: 12px; height: 12px; flex: none; }
 .cuenta-acciones { display: flex; align-items: center; gap: 4px; flex: none; }
 .cuenta-acciones .chip { padding-inline: 7px; }
-.cuenta-fila .cuenta-acciones { flex-wrap: wrap; gap: 2px; padding-left: 44px; }
-.cuenta-icono { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 99px; color: var(--suave); transition: background var(--duracion) ease-out, color var(--duracion) ease-out; }
-.cuenta-icono:hover { background: var(--pista); color: var(--texto); }
-.cuenta-icono:active { background: color-mix(in oklch, var(--pista), var(--texto) 10%); }
-.cuenta-icono:disabled { opacity: 0.3; cursor: default; }
-.cuenta-icono[aria-pressed="true"] { color: var(--acento); }
 .cuenta-nombre-input { width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--pista); border-radius: 7px; background: var(--fondo); color: var(--texto); font: inherit; font-weight: 600; user-select: text; }
-.eliminar-cuenta.confirmar { background: var(--critico); color: oklch(0.99 0 0); font-weight: 600; }
+.menu-cuenta { margin-left: 60px; padding: 6px 0; border-radius: 12px; background: var(--pista); display: flex; flex-direction: column; transform-origin: top right; animation: menu-entra var(--duracion) ease-out; }
+.menu-opcion { min-height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 12px; text-align: left; font-size: 13px; transition: background var(--duracion) ease-out; }
+.menu-opcion:hover:not(:disabled), .menu-opcion:focus-visible { background: color-mix(in oklch, var(--pista), var(--texto) 8%); }
+.menu-opcion:disabled { opacity: 0.38; cursor: default; }
+.menu-opcion svg { color: var(--suave); flex: none; }
+.menu-separador { height: 1px; margin: 6px 0; border: 0; background: color-mix(in oklch, var(--pista), var(--texto) 10%); }
+.cuenta-confirmar { margin-left: 60px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--suave); }
+.cuenta-confirmar span { flex: 1; }
+.cuenta-confirmar .chip { padding-inline: 10px; }
+@keyframes menu-entra { from { opacity: 0; transform: scale(0.96); } }
+.cuenta-confirmar .chip.eliminar-cuenta { background: var(--critico); color: oklch(0.99 0 0); font-weight: 600; }
+.cuenta-confirmar .chip.eliminar-cuenta:hover { background: color-mix(in oklch, var(--critico), black 12%); }
 .agregar-cuenta { min-height: 32px; justify-content: space-between; }
 
 .interruptor {
