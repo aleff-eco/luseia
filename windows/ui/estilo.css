@@ -126,7 +126,9 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .cuenta-acciones { display: flex; align-items: center; gap: 4px; flex: none; }
 .cuenta-acciones .chip { padding-inline: 7px; }
 .cuenta-nombre-input { width: 100%; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--pista); border-radius: 7px; background: var(--fondo); color: var(--texto); font: inherit; font-weight: 600; user-select: text; }
-.menu-cuenta { margin-left: 60px; padding: 6px 0; border-radius: 12px; background: var(--pista); display: flex; flex-direction: column; transform-origin: top right; animation: menu-entra var(--duracion) ease-out; }
+.cuenta-fila { position: relative; }
+.menu-cuenta { position: absolute; z-index: 10; top: 40px; right: 0; min-width: 210px; padding: 6px 0; border-radius: 12px; background: color-mix(in oklch, var(--fondo), var(--texto) 6%); box-shadow: 0 0 0 1px var(--pista), 0 10px 28px oklch(0 0 0 / 0.22); display: flex; flex-direction: column; transform-origin: top right; animation: menu-entra var(--duracion) ease-out; }
+.menu-cuenta.arriba { top: auto; bottom: 40px; transform-origin: bottom right; }
 .menu-opcion { min-height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 12px; text-align: left; font-size: 13px; transition: background var(--duracion) ease-out; }
 .menu-opcion:hover:not(:disabled), .menu-opcion:focus-visible { background: color-mix(in oklch, var(--pista), var(--texto) 8%); }
 .menu-opcion:disabled { opacity: 0.38; cursor: default; }
@@ -182,6 +184,15 @@ h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0
 .qr-tema .nota { text-align: center; }
 
 .ajuste { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+
+#info { display: flex; flex-direction: column; gap: 12px; }
+.info-marca { display: flex; align-items: center; gap: 12px; }
+.info-marca img { width: 32px; height: 32px; }
+.info-lista { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 8px; }
+.info-lista dt { min-width: 0; display: flex; flex-direction: column; }
+.info-lista dt small { color: var(--suave); font-size: 11.5px; }
+.info-lista dd { margin: 0; color: var(--suave); text-align: right; font-size: 12px; }
+.info-lista dd.activa { color: var(--acento); font-weight: 600; }
 
 .segmentado { display: flex; padding: 2px; border-radius: 99px; background: var(--pista); }
 .segmentado button { min-width: 64px; height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; opacity: 0.7; transition: background var(--duracion) ease-out, opacity var(--duracion) ease-out; }

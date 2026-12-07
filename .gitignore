@@ -1,3 +1,4 @@
 __pycache__/
 windows/target/
 windows/app/gen/
+windows/app/binaries/

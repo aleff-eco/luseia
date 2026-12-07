@@ -8,8 +8,9 @@ mod imp {
     use std::sync::atomic::{AtomicIsize, Ordering};
     use windows_sys::core::GUID;
     use windows_sys::Win32::System::Power::{
-        GetSystemPowerStatus, PowerSettingRegisterNotification, PowerSettingUnregisterNotification, SetThreadExecutionState,
-        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, ES_CONTINUOUS, ES_SYSTEM_REQUIRED, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
+        GetPwrCapabilities, GetSystemPowerStatus, PowerSettingRegisterNotification, PowerSettingUnregisterNotification,
+        SetThreadExecutionState, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, ES_CONTINUOUS, ES_SYSTEM_REQUIRED, POWERBROADCAST_SETTING,
+        SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
     };
     use windows_sys::Win32::Devices::Display::{
         GetDisplayConfigBufferSizes, QueryDisplayConfig, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, QDC_ONLY_ACTIVE_PATHS,
@@ -86,6 +87,12 @@ mod imp {
         rutas::tapa().exists()
     }
 
+    pub fn disponible() -> bool {
+        let mut capacidades: SYSTEM_POWER_CAPABILITIES = unsafe { std::mem::zeroed() };
+        let leido = unsafe { GetPwrCapabilities(&mut capacidades) };
+        leido != Default::default() && capacidades.LidPresent != Default::default()
+    }
+
     pub fn activar() -> Result<(), String> {
         if activo() {
             return Ok(());
@@ -145,6 +152,10 @@ mod imp {
         false
     }
 
+    pub fn disponible() -> bool {
+        false
+    }
+
     pub fn activar() -> Result<(), String> {
         Err("Close & Go en esta plataforma lo gestiona close-go".into())
     }
@@ -158,4 +169,4 @@ mod imp {
     pub fn mantener_despierto(_si: bool) {}
 }
 
-pub use imp::{activar, activo, bateria, desactivar, mantener_despierto};
+pub use imp::{activar, activo, bateria, desactivar, disponible, mantener_despierto};

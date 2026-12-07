@@ -348,10 +348,29 @@
 }
 
 .luse-account-menu {
-    margin: 2px 0 6px 68px;
+    min-width: 14em;
     padding: 6px 0;
     border-radius: 12px;
-    background-color: rgba(127, 127, 127, 0.12);
+    border: 1px solid rgba(127, 127, 127, 0.28);
+    background-color: #2a2a2a;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+.luse-info-brand {
+    spacing: 12px;
+    padding-bottom: 4px;
+}
+
+.luse-info-list {
+    spacing: 8px;
+}
+
+.luse-info-row {
+    spacing: 12px;
+}
+
+.luse-info-links {
+    spacing: 6px;
 }
 
 .luse-account-menu-item {

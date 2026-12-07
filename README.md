@@ -118,6 +118,8 @@ No abre puertos ni interfaces web: todo pasa por la terminal, y con `luse avisos
 
 Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con el porcentaje de cada IA con sesión iniciada, en una pastilla con su color (naranja para Claude, blanca o negra para Codex según la barra) que se bordea de ámbar al 80 % y de rojo al 95 % (o un anillo con el logo, si lo prefieres). Al pasar el mouse ves la sesión, la hora de reinicio y la semana; arranca con Windows y conecta la statusline de Claude Code.
 
+El instalador también agrega el comando `luse` a la terminal (PowerShell o CMD): `luse`, `luse -v`, `luse login`, `luse cuentas`, `luse fresh-start` y `luse avisos` funcionan igual que en Linux. Abre una terminal nueva después de instalar para que lo encuentre.
+
 ## Fresh Start
 
 La ventana de 5 horas empieza con tu primer mensaje. Si empiezas a trabajar a las 8 pero LUSE la abre a las 6, se reinicia a las 11 en vez de a las 13, y sigue encadenando ventanas (11:00, 16:00…) mientras estés dentro del horario.
@@ -154,6 +156,7 @@ Activa el interruptor en el panel (o `close-go on`) y cierra la tapa: la pantall
 - En Windows cambia la acción de la tapa a «No hacer nada» con `powercfg`, mantiene el equipo despierto y apaga la pantalla en cuanto cierras la tapa.
 - En todos los sistemas la pantalla se apaga al cerrar la tapa, salvo que tengas un monitor externo conectado: así sigues trabajando en él.
 - Al desactivarlo restaura tu configuración. Se apaga solo si la batería baja al 10% sin cargador y no se mantiene tras reiniciar.
+- Solo aparece en equipos con tapa. En una computadora de escritorio, la página de información (ⓘ) lo marca como no disponible.
 
 ## Avisos al celular
 
@@ -219,7 +222,7 @@ En Linux el widget vive dentro del proceso del panel y no se puede medir aparte.
 
 ## Restablecer
 
-Si algo deja de funcionar, abre la configuración y pulsa **Restablecer** (pide confirmación). Apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
+Si algo deja de funcionar, abre la información (ⓘ) y pulsa **Restablecer** (pide confirmación). Apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
 
 ## Terminal
 
@@ -249,7 +252,9 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `luse avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
 | `luse --recursos` | Consumo de LUSE en la última hora |
 | `luse --restablecer` | Vuelve a los valores de fábrica |
-| `close-go on` · `off` · `estado` | Activa, desactiva o consulta Close & Go |
+| `close-go on` · `off` · `estado` · `soporte` | Activa, desactiva o consulta Close & Go, o revisa si el equipo tiene tapa |
+
+En Windows están los mismos comandos salvo `--waybar`, `--genmon`, `--recursos` y `close-go`.
 
 ## Cómo funciona y privacidad
 
@@ -276,7 +281,16 @@ python3 -m unittest discover -s pruebas      # lógica de Linux
 cd windows && cargo test -p luse-core        # lógica de Windows, con los mismos casos
 ```
 
+Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI.
+
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+
+## Novedades de la 1.3.1
+
+- **Página de información (ⓘ):** versión, qué funciones tienes activas, **Restablecer** y créditos, para dejar más limpias la pantalla principal y la configuración.
+- **Close & Go solo en equipos con tapa:** en una computadora de escritorio desaparece de la pantalla principal y la información lo marca como no disponible.
+- **Comando `luse` en Windows:** el instalador lo agrega a la terminal, con los mismos comandos que en Linux.
+- El **menú ⋮** de las cuentas ahora flota sobre la lista en Windows y GNOME, sin empujar el contenido.
 
 ## Novedades de la 1.3.0
 

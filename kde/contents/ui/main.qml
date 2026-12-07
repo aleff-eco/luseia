@@ -14,6 +14,8 @@ PlasmoidItem {
     property bool cargando: false
     property bool closeGo: false
     property bool ajustes: false
+    property bool info: false
+    property bool closeGoDisponible: true
     property var renovar: ({})
     property var propio: ({})
     property var cuentas: ({})
@@ -136,7 +138,9 @@ PlasmoidItem {
         id: exe
         engine: "executable"
         onNewData: (source, data) => {
-            if (source.indexOf("close-go") >= 0) {
+            if (source.indexOf("close-go soporte") >= 0) {
+                root.closeGoDisponible = (data["stdout"] || "").trim() !== "sin-tapa"
+            } else if (source.indexOf("close-go") >= 0) {
                 root.closeGo = (data["stdout"] || "").trim() === "activo"
             } else if (source.indexOf("--cuentas") >= 0) {
                 try {
@@ -230,7 +234,8 @@ PlasmoidItem {
             item.gpu = Qt.binding(() => Plasmoid.configuration.verGpu)
         }
     }
-    onExpandedChanged: if (!root.expanded) ajustes = false
+    onExpandedChanged: if (!root.expanded) { ajustes = false; info = false }
+    Component.onCompleted: exe.connectSource("$HOME/.local/bin/close-go soporte --t" + Date.now())
 
     component Logo: Kirigami.Icon {
         required property string servicio
@@ -520,26 +525,26 @@ PlasmoidItem {
         RowLayout {
             Layout.fillWidth: true
             PlasmaComponents.ToolButton {
-                visible: root.ajustes
+                visible: root.ajustes || root.info
                 icon.name: "go-previous-symbolic"
                 display: PlasmaComponents.AbstractButton.IconOnly
                 text: root.t("Volver", "Back")
-                onClicked: root.ajustes = false
+                onClicked: { root.ajustes = false; root.info = false }
             }
             Kirigami.Icon {
-                visible: !root.ajustes
+                visible: !root.ajustes && !root.info
                 source: root.iconos + "luse.svg"
                 Layout.preferredWidth: Kirigami.Units.iconSizes.small
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
             }
             Kirigami.Heading {
-                text: root.ajustes ? root.t("Configuración", "Settings") : "LUSE"
+                text: root.ajustes ? root.t("Configuración", "Settings") : root.info ? root.t("Información", "About") : "LUSE"
                 level: 4
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
             }
             PlasmaComponents.ToolButton {
-                visible: !root.ajustes
+                visible: !root.ajustes && !root.info
                 icon.name: "view-refresh-symbolic"
                 display: PlasmaComponents.AbstractButton.IconOnly
                 text: root.t("Actualizar", "Refresh")
@@ -548,7 +553,15 @@ PlasmoidItem {
                 PlasmaComponents.ToolTip { text: root.t("Actualizar ahora", "Refresh now") }
             }
             PlasmaComponents.ToolButton {
-                visible: !root.ajustes
+                visible: !root.ajustes && !root.info
+                icon.name: "help-about-symbolic"
+                display: PlasmaComponents.AbstractButton.IconOnly
+                text: root.t("Información", "About")
+                onClicked: root.info = true
+                PlasmaComponents.ToolTip { text: root.t("Información", "About") }
+            }
+            PlasmaComponents.ToolButton {
+                visible: !root.ajustes && !root.info
                 icon.name: "configure"
                 display: PlasmaComponents.AbstractButton.IconOnly
                 text: root.t("Configuración", "Settings")
@@ -559,11 +572,11 @@ PlasmoidItem {
 
         Item {
             Layout.fillWidth: true
-            implicitHeight: root.ajustes ? paginaAjustes.implicitHeight : paginaPrincipal.implicitHeight
+            implicitHeight: root.ajustes ? paginaAjustes.implicitHeight : root.info ? paginaInfo.implicitHeight : paginaPrincipal.implicitHeight
 
             Pagina {
                 id: paginaPrincipal
-                visible: !root.ajustes
+                visible: !root.ajustes && !root.info
                 spacing: Kirigami.Units.largeSpacing * 2
 
                 PlasmaComponents.Label {
@@ -712,6 +725,7 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.largeSpacing
                     Fila {
+                        visible: root.closeGoDisponible
                         fuente: root.iconos + "closego-symbolic.svg"
                         titulo: "Close & Go"
                         subtitulo: root.t("Sigue trabajando con la tapa cerrada", "Keep working with the lid closed")
@@ -757,6 +771,130 @@ PlasmoidItem {
                         Dato { visible: recursos.cpu; text: root.porcentaje(root.propio.cpu) }
                         Dato { visible: recursos.ram; text: root.bytes(root.propio.ram) }
                         Dato { visible: recursos.gpu; text: root.porcentaje(root.propio.gpu) }
+                    }
+                }
+            }
+
+            Pagina {
+                id: paginaInfo
+                visible: root.info
+                spacing: Kirigami.Units.largeSpacing
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing
+                    Kirigami.Icon {
+                        source: root.iconos + "luse.svg"
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                    }
+                    ColumnLayout {
+                        spacing: 0
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: "LUSE"; font.weight: Font.DemiBold }
+                        PlasmaComponents.Label {
+                            text: root.t("Versión ", "Version ") + Plasmoid.metaData.version
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.7
+                        }
+                    }
+                }
+
+                Seccion { text: root.t("Funciones", "Features"); Layout.topMargin: Kirigami.Units.smallSpacing }
+                Repeater {
+                    model: [
+                        ["Close & Go", root.closeGoDisponible ? "" : root.t("Tu equipo no tiene tapa", "Your computer has no lid"),
+                         !root.closeGoDisponible ? root.t("No disponible", "Not available") : root.closeGo ? root.t("Activo", "On") : root.t("Apagado", "Off"), root.closeGo],
+                        ["Fresh Start", root.renovar.activo && root.renovar.proximo ? root.t("Próximo: ", "Next: ") + root.cuando(root.renovar.proximo) : "",
+                         root.renovar.activo ? root.t("Activo", "On") : root.t("Apagado", "Off"), root.renovar.activo === true],
+                        [root.t("Avisos al celular", "Phone alerts"), "", root.avisos.activo ? root.t("Activos", "On") : root.t("Apagados", "Off"), root.avisos.activo === true],
+                        [root.t("Comando luse", "luse command"), root.t("Escribe luse en la terminal", "Type luse in the terminal"), root.t("Instalado", "Installed"), true],
+                        [root.t("Cuentas activas", "Active accounts"), "",
+                         Object.keys(root.cuentas).filter(n => root.cuentas[n].activa !== false).length + root.t(" de ", " of ") + Object.keys(root.cuentas).length, false]
+                    ]
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.largeSpacing
+                        ColumnLayout {
+                            spacing: 0
+                            Layout.fillWidth: true
+                            PlasmaComponents.Label { text: modelData[0]; Layout.fillWidth: true; elide: Text.ElideRight }
+                            PlasmaComponents.Label {
+                                visible: modelData[1] !== ""
+                                text: modelData[1]
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.7
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                        }
+                        PlasmaComponents.Label {
+                            text: modelData[2]
+                            font: Kirigami.Theme.smallFont
+                            color: modelData[3] ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                            opacity: modelData[3] ? 1 : 0.7
+                        }
+                    }
+                }
+
+                Seccion { text: root.t("Restablecer", "Reset"); Layout.topMargin: Kirigami.Units.smallSpacing }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.largeSpacing
+                    PlasmaComponents.Label {
+                        text: restablecer.confirmar
+                            ? root.t("Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.",
+                                     "Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.")
+                            : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.7
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    PlasmaComponents.Button {
+                        id: restablecer
+                        property bool confirmar: false
+                        text: confirmar ? root.t("Confirmar", "Confirm") : root.t("Restablecer", "Reset")
+                        icon.name: confirmar ? "dialog-warning-symbolic" : "edit-reset-symbolic"
+                        onClicked: {
+                            if (confirmar) {
+                                confirmar = false
+                                root.restablecer()
+                            } else {
+                                confirmar = true
+                                cancelarRestablecer.restart()
+                            }
+                        }
+                        Timer {
+                            id: cancelarRestablecer
+                            interval: 5000
+                            onTriggered: restablecer.confirmar = false
+                        }
+                    }
+                }
+
+                Seccion { text: root.t("Créditos", "Credits"); Layout.topMargin: Kirigami.Units.smallSpacing }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    ColumnLayout {
+                        spacing: 0
+                        Layout.fillWidth: true
+                        PlasmaComponents.Label { text: "Aleff Espinosa Cordova"; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+                        PlasmaComponents.Label {
+                            text: root.t("Creador de LUSE", "Creator of LUSE")
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.7
+                        }
+                    }
+                    PlasmaComponents.Button {
+                        text: "GitHub"
+                        onClicked: Qt.openUrlExternally("https://github.com/aleff-eco")
+                    }
+                    PlasmaComponents.Button {
+                        text: root.t("Portafolio", "Portfolio")
+                        onClicked: Qt.openUrlExternally("https://www.devaleff.com/")
                     }
                 }
             }
@@ -1042,44 +1180,6 @@ PlasmoidItem {
                         }
                     }
 
-                    Seccion {
-                        text: root.t("Restablecer", "Reset")
-                        Layout.topMargin: Kirigami.Units.largeSpacing
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Kirigami.Units.largeSpacing
-                        PlasmaComponents.Label {
-                            text: restablecer.confirmar
-                                ? root.t("Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.",
-                                         "Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.")
-                                : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
-                            font: Kirigami.Theme.smallFont
-                            opacity: 0.7
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                        PlasmaComponents.Button {
-                            id: restablecer
-                            property bool confirmar: false
-                            text: confirmar ? root.t("Confirmar", "Confirm") : root.t("Restablecer", "Reset")
-                            icon.name: confirmar ? "dialog-warning-symbolic" : "edit-reset-symbolic"
-                            onClicked: {
-                                if (confirmar) {
-                                    confirmar = false
-                                    root.restablecer()
-                                } else {
-                                    confirmar = true
-                                    cancelarRestablecer.restart()
-                                }
-                            }
-                            Timer {
-                                id: cancelarRestablecer
-                                interval: 5000
-                                onTriggered: restablecer.confirmar = false
-                            }
-                        }
-                    }
                 }
                 ColumnLayout {
                     visible: root.pestana === 1
