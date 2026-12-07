@@ -43,7 +43,7 @@
 | **GNOME 42–50** | ✅ | ✅ | ✅ | ✅ | ✅ | Extensión en la barra superior (42–44 en formato clásico) |
 | **Cinnamon y MATE** | ✅ | ✅ | ✅ | ✅ | Terminal | Applet de comando |
 | **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | ✅ | Terminal | Comando para el panel |
-| **Servidor sin escritorio** | ✅ | ✅ | – | ✅ | Terminal | `ai-uso` y `ai-uso avisos` |
+| **Servidor sin escritorio** | ✅ | ✅ | – | ✅ | Terminal | `luse` y `luse avisos` |
 | **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
 
 \* Close & Go ajusta automáticamente KDE, GNOME, XFCE, Cinnamon y MATE; en otros entornos bloquea la suspensión con `systemd-inhibit` o `elogind-inhibit`.
@@ -61,7 +61,7 @@ git clone https://github.com/aleff-eco/luseia.git && bash luseia/install.sh
 ```
 
 - **KDE Plasma**: clic derecho en el panel → «Añadir widgets» → «LUSE».
-- **GNOME**: cierra sesión y vuelve a entrar. Si no aparece, ejecuta `gnome-extensions enable ai-uso@aleffeco`.
+- **GNOME**: cierra sesión y vuelve a entrar. Si no aparece, ejecuta `gnome-extensions enable luse@aleffeco`.
 
 Requisitos: Python 3.8 o posterior (probado en el CI con 3.8 y la última versión) y la CLI de `claude`, de `codex` o de ambas. systemd es opcional. Si una no tiene sesión, el panel ofrece el botón **Iniciar sesión**, que abre `claude auth login` o `codex login` en una terminal.
 
@@ -71,50 +71,52 @@ Para actualizar, ejecuta `git pull` en el repositorio y vuelve a lanzar `bash in
 
 En un servidor sin escritorio, el mismo instalador detecta que no hay entorno gráfico (o úsalo con `bash install.sh --servidor`):
 
-- Instala `ai-uso`, `close-go` y la statusline de Claude Code.
+- Instala `luse`, `close-go` y la statusline de Claude Code.
 - Activa `loginctl enable-linger` para que el Fresh Start siga funcionando aunque cierres la sesión SSH.
 
 Inicia sesión en Claude Code y Codex desde la propia terminal del servidor, aunque no tenga navegador:
 
 ```console
-$ ai-uso login
+$ luse login
 Iniciando sesión en Claude…
 Iniciando sesión en Codex…
 ```
 
-- **Claude** muestra un enlace: ábrelo en tu celular o laptop, autoriza y pega el código que te da.
-- **Codex** usa el inicio con código de dispositivo (`codex login --device-auth`): abre el enlace en otro equipo y escribe el código que aparece en la terminal.
-- `ai-uso login codex` inicia solo uno. Si la CLI no está instalada, te dice cómo instalarla.
-- Debajo del enlace aparece un **QR**: escanéalo con el celular y entra desde ahí. Con Codex el servidor recibe la sesión solo; con Claude pegas el código que te da al final.
+- Debajo del enlace aparece un **QR**: escanéalo con el celular y autoriza desde ahí.
+- **Claude** te da al final un código largo. No hace falta escribirlo: la terminal muestra un segundo QR que abre un tema de ntfy de un solo uso; pega ahí el código, envíalo y el servidor lo recibe solo. También puedes pegarlo o escribirlo en la terminal.
+- **Codex** usa el inicio con código de dispositivo (`codex login --device-auth`): el servidor recibe la sesión solo en cuanto autorizas.
+- `luse login codex` inicia solo uno. Si la CLI no está instalada, te dice cómo instalarla.
+
+El código de Claude viaja por ntfy (o por tu servidor ntfy, si configuraste uno), pero no sirve sin la llave que se queda en tu servidor, y solo se puede usar una vez.
 
 La ventana de 5 horas es de la cuenta, no del equipo: si el servidor la inicia a las 6:00, te sirve igual en tu laptop. Deja el Fresh Start activo solo en el servidor.
 
 Después, todo se maneja desde la terminal:
 
 ```console
-$ ai-uso -v
+$ luse -v
 Claude 37% · Codex 12%
 Claude: sesión 37% (reinicia 19:00) · semana 14%
 Codex: sesión 12% (reinicia 20:41) · semana 37%
 Fresh Start: próximo hoy 19:00
 
-$ ai-uso fresh-start on --desde 6 --dias L-V --cuentas claude,codex
+$ luse fresh-start on --desde 6 --dias L-V --cuentas claude,codex
 Fresh Start: activo (systemd)
 Cuentas: Claude, Codex
 Horario: 06:00 – todo el día · L M X J V
 Ventanas: 06:00–11:00 · 11:00–16:00 · 16:00–21:00 · 21:00–02:00
 Próximo: mañana 06:00
 
-$ ai-uso avisos on
+$ luse avisos on
 Avisos: activos
 Tema: luse-4ab1dd81c43fa929208e
 ```
 
-No abre puertos ni interfaces web: todo pasa por la terminal, y con `ai-uso avisos on` recibes en el celular lo que pasa en el servidor.
+No abre puertos ni interfaces web: todo pasa por la terminal, y con `luse avisos on` recibes en el celular lo que pasa en el servidor.
 
 ### Windows
 
-Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con el porcentaje de cada IA con sesión iniciada (o un anillo, si lo prefieres), arranca con Windows y conecta la statusline de Claude Code.
+Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con el porcentaje de cada IA con sesión iniciada, en una pastilla con su color (naranja para Claude, blanca o negra para Codex según la barra) que se bordea de ámbar al 80 % y de rojo al 95 % (o un anillo con el logo, si lo prefieres). Al pasar el mouse ves la sesión, la hora de reinicio y la semana; arranca con Windows y conecta la statusline de Claude Code.
 
 ## Fresh Start
 
@@ -158,8 +160,8 @@ Activa el interruptor en el panel (o `close-go on`) y cierra la tapa: la pantall
 LUSE puede avisarte en el celular con [ntfy](https://ntfy.sh), una app gratuita y de código abierto para Android e iOS que no pide cuenta.
 
 1. Instala ntfy en tu celular.
-2. En la pestaña **Avisos** de la configuración activa **Avisos al celular** (o `ai-uso avisos on`). LUSE crea un tema privado al azar, por ejemplo `luse-4ab1dd81c43fa929208e`, y envía un aviso de prueba.
-3. En la app pulsa **+**, escribe ese tema y suscríbete. Desde el panel puedes copiarlo o volver a probar.
+2. En la pestaña **Avisos** de la configuración activa **Avisos al celular** (o `luse avisos on`). LUSE crea un tema privado al azar, por ejemplo `luse-4ab1dd81c43fa929208e`, y envía un aviso de prueba.
+3. Escanea el QR con la cámara del celular: abre el tema en ntfy para suscribirte sin escribirlo. Está en la pestaña **Avisos** (botón **QR**) y en `luse avisos`. También puedes copiar el tema y escribirlo en la app con **+**.
 
 <p align="center"><img src="docs/avisos.png" width="300" alt="Pestaña Avisos: tema de ntfy, umbrales de uso y eventos"></p>
 
@@ -176,7 +178,7 @@ En la misma pestaña eliges los umbrales de uso y de qué eventos quieres entera
 
 - Los avisos llevan el nombre del equipo, para distinguir la laptop del servidor.
 - Solo se envían porcentajes y horas: nunca tokens, correos ni el contenido de tus conversaciones.
-- Quien conozca el tema puede leer los avisos, por eso es largo y aleatorio. Si prefieres tu propio servidor: `ai-uso avisos --servidor https://tu-ntfy --token TU_TOKEN`.
+- Quien conozca el tema puede leer los avisos, por eso es largo y aleatorio. Si prefieres tu propio servidor: `luse avisos --servidor https://tu-ntfy --token TU_TOKEN`.
 - El aviso de «refresco listo» usa un timer de systemd a la hora exacta del reinicio; sin systemd llega con la siguiente consulta.
 
 ## Varias cuentas
@@ -188,20 +190,20 @@ Puedes usar LUSE con una sola cuenta o con varias: por ejemplo, tres de Claude y
 - **Cambiar nombre**: pones el nombre con que se muestra la cuenta («Aleff trabajo» → AT). Útil si tus cuentas se llaman igual. Déjalo vacío para volver al automático.
 - **Ordenar**: arrastra la manija ⠿ (o usa ↑ ↓ con ella enfocada) para elegir el orden de las cuentas en la barra, el dashboard y Fresh Start.
 - **Mostrar u ocultar en la barra**: quitas una cuenta de la barra sin dejar de consultarla; sigue en el dashboard, en Fresh Start y en los avisos. Si ocultas todas, la barra muestra solo el logo de LUSE.
-- **Añadir**: en **Configuración › General › Añadir cuenta** (o `ai-uso cuentas agregar claude`) se abre el inicio de sesión con su QR.
+- **Añadir**: en **Configuración › General › Añadir cuenta** (o `luse cuentas agregar claude`) se abre el inicio de sesión con su QR.
 - **Usar**: hace que `claude` o `codex` en tu terminal usen esa cuenta. Cierra Claude Code o Codex antes de cambiar.
 - **Cerrar sesión y quitar**: pide confirmación, cierra la sesión con el logout oficial, borra la carpeta que creó LUSE y la quita del panel, del Fresh Start y de los avisos.
 - **Fresh Start y avisos** funcionan por cuenta: eliges cuáles se inician y los avisos dicen de cuál hablan («Claude · AE al 90 %»).
 
 ```console
-$ ai-uso cuentas
+$ luse cuentas
 Claude       AE   Aleff Espinosa · Max  (principal)
 Claude-2     MR   Mario Ruiz · Pro
 Claude-3     AT   Ana Torres · Max
 
-$ ai-uso cuentas nombre Claude-2 Aleff trabajo
-$ ai-uso cuentas ocultar Claude-3
-$ ai-uso cuentas subir Claude-2
+$ luse cuentas nombre Claude-2 Aleff trabajo
+$ luse cuentas ocultar Claude-3
+$ luse cuentas subir Claude-2
 ```
 
 ## Recursos
@@ -211,7 +213,7 @@ La parte inferior del panel muestra una tabla con CPU, RAM y GPU del sistema y d
 | Fuente | KDE | GNOME | Windows |
 |---|---|---|---|
 | Sistema | Sensores de Plasma | `/proc`, `gpu_busy_percent` (AMD) o `nvidia-smi` | Contadores de rendimiento |
-| LUSE | Comando `ai-uso`: CPU y GPU medias de la última hora y pico de RAM | Igual que KDE | La app completa, incluido WebView2 |
+| LUSE | Comando `luse`: CPU y GPU medias de la última hora y pico de RAM | Igual que KDE | La app completa, incluido WebView2 |
 
 En Linux el widget vive dentro del proceso del panel y no se puede medir aparte. En GNOME con gráficos Intel la GPU del sistema aparece como «–».
 
@@ -222,10 +224,10 @@ Si algo deja de funcionar, abre la configuración y pulsa **Restablecer** (pide 
 ## Terminal
 
 ```console
-$ ai-uso
+$ luse
 Claude 9% · Codex 3%
 
-$ ai-uso -v
+$ luse -v
 Claude 9% · Codex 3%
 Claude: sesión 9% (reinicia 14:30) · semana 41%
 Codex: sesión 3% (reinicia 15:10) · semana 22%
@@ -233,32 +235,34 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 
 | Comando | Qué hace |
 |---|---|
-| `ai-uso -v` | Detalle de sesión, semana y reinicios |
-| `ai-uso --json` | Datos en JSON |
-| `ai-uso --waybar` · `--genmon` | Formato para Waybar o el Monitor genérico de XFCE |
-| `ai-uso --forzar` | Vuelve a consultar si el último dato tiene más de 1 minuto |
-| `ai-uso fresh-start` | Estado del Fresh Start: cuentas, horario, ventanas, próximo inicio y último ping |
-| `ai-uso fresh-start on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el Fresh Start; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
-| `ai-uso --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
-| `ai-uso login [claude\|codex\|<cuenta>]` | Inicia sesión desde la terminal con QR, también por SSH y sin navegador |
-| `ai-uso cuentas` | Lista tus cuentas con sus iniciales y plan |
-| `ai-uso cuentas agregar\|usar\|eliminar\|on\|off …` | Añade una cuenta, la hace la de la terminal, cierra su sesión o la activa y desactiva |
-| `ai-uso cuentas nombre\|mostrar\|ocultar\|subir\|bajar <id> …` | Cambia el nombre que se muestra, la muestra u oculta en la barra o la reordena |
-| `ai-uso avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
-| `ai-uso --recursos` | Consumo de LUSE en la última hora |
-| `ai-uso --restablecer` | Vuelve a los valores de fábrica |
+| `luse -v` | Detalle de sesión, semana y reinicios |
+| `luse --json` | Datos en JSON |
+| `luse --waybar` · `--genmon` | Formato para Waybar o el Monitor genérico de XFCE |
+| `luse --forzar` | Vuelve a consultar si el último dato tiene más de 1 minuto |
+| `luse fresh-start` | Estado del Fresh Start: cuentas, horario, ventanas, próximo inicio y último ping |
+| `luse fresh-start on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el Fresh Start; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
+| `luse --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
+| `luse login [claude\|codex\|<cuenta>]` | Inicia sesión desde la terminal con QR, también por SSH y sin navegador |
+| `luse cuentas` | Lista tus cuentas con sus iniciales y plan |
+| `luse cuentas agregar\|usar\|eliminar\|on\|off …` | Añade una cuenta, la hace la de la terminal, cierra su sesión o la activa y desactiva |
+| `luse cuentas nombre\|mostrar\|ocultar\|subir\|bajar <id> …` | Cambia el nombre que se muestra, la muestra u oculta en la barra o la reordena |
+| `luse avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
+| `luse --recursos` | Consumo de LUSE en la última hora |
+| `luse --restablecer` | Vuelve a los valores de fábrica |
 | `close-go on` · `off` · `estado` | Activa, desactiva o consulta Close & Go |
 
 ## Cómo funciona y privacidad
 
-LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens ni envía datos a terceros; solo si activas los avisos, manda a ntfy el texto de cada aviso. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
+LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens, no tiene servidores propios ni telemetría; solo si activas los avisos, manda a ntfy el texto de cada aviso. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
 
-- Para Claude, la fuente principal es la statusline de Claude Code: el instalador añade `ai-uso --statusline` a `~/.claude/settings.json` (encadenando la tuya si ya tenías una) y cada respuesta actualiza el uso sin peticiones extra. La API solo se consulta cuando ese dato tiene más de 10 minutos.
-- Las consultas de red se hacen como máximo cada 5 minutos por servicio y se guardan en `~/.cache/ai-uso.json`.
+- Para Claude, la fuente principal es la statusline de Claude Code: el instalador añade `luse --statusline` a `~/.claude/settings.json` (encadenando la tuya si ya tenías una) y cada respuesta actualiza el uso sin peticiones extra. La API solo se consulta cuando ese dato tiene más de 10 minutos.
+- Las consultas de red se hacen como máximo cada 5 minutos por servicio y se guardan en `~/.cache/luse/uso.json`.
 - Si el servicio limita las consultas, LUSE espera lo que indica `Retry-After` (de 1 minuto a 24 horas; sin esa cabecera, de 2 minutos a 1 hora), conserva el último dato y lo atenúa si tiene más de 15 minutos.
 - Si la ventana de 5 horas ya se reinició, muestra 0% sin consultar.
 
 Los endpoints consultados no son una API pública documentada y pueden cambiar sin aviso.
+
+El detalle de qué sale de tu equipo, cómo se protege y cómo reportar una vulnerabilidad está en [SECURITY.md](SECURITY.md).
 
 ## Desinstalación
 
@@ -272,7 +276,16 @@ python3 -m unittest discover -s pruebas      # lógica de Linux
 cd windows && cargo test -p luse-core        # lógica de Windows, con los mismos casos
 ```
 
-Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al publicar una etiqueta `v*` crea el release con el instalador.
+Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+
+## Novedades de la 1.3.0
+
+- El comando ahora se llama como el proyecto: `luse login`, `luse avisos`, `luse cuentas`… (antes `ai-uso`).
+- **Inicio de sesión en servidores sin escribir códigos:** el código de Claude llega al servidor desde el celular por ntfy.
+- **QR para suscribirte a los avisos**, en la terminal y en la pestaña Avisos.
+- **Bandeja de Windows más clara:** cada cuenta en una pastilla con el color de su servicio, borde de aviso al 80 y 95 % y detalle de sesión, reinicio y semana al pasar el mouse.
+- Avisos redactados de forma más clara y sin emojis.
+- Nuevo [SECURITY.md](SECURITY.md): qué datos salen de tu equipo, cómo se protegen y cómo reportar vulnerabilidades.
 
 ## Novedades de la 1.2.3
 
@@ -288,7 +301,7 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 ## Novedades de la 1.2.1
 
 - **Varias cuentas** de Claude y de Codex, con iniciales automáticas junto al icono: añadir, cambiar la cuenta de la terminal y cerrar sesión con un clic.
-- `ai-uso login` inicia sesión desde la terminal con un **QR** para entrar desde el celular, también en servidores por SSH.
+- `luse login` inicia sesión desde la terminal con un **QR** para entrar desde el celular, también en servidores por SSH.
 - Si el botón **Iniciar sesión** no puede abrir la CLI, el panel lo explica (por ejemplo, «Codex no está instalado») y ofrece **Instalar**.
 - Windows busca Claude y Codex también en WinGet, Scoop y `Program Files\nodejs`.
 
@@ -301,7 +314,7 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 - Nuevo icono de Fresh Start: un reloj coronado de flamas.
 - La bandeja de Windows estrena el diseño número, que ahora es el predeterminado.
 - Nuevo logo de LUSE, ahora también en la cabecera del panel, en el panel sin datos y en el selector de widgets de KDE.
-- El auto-inicio pasa a llamarse **Fresh Start** (`ai-uso fresh-start`; `ai-uso auto-inicio` sigue funcionando).
+- El auto-inicio pasa a llamarse **Fresh Start** (`luse fresh-start`; `luse auto-inicio` sigue funcionando).
 - Si una sesión vence, el panel lo dice («Sesión vencida») y ofrece el botón **Iniciar sesión**.
 - Close & Go apaga la pantalla al cerrar la tapa en Windows y GNOME, salvo con monitor externo.
 - CI más rápido y dependencias actualizadas.

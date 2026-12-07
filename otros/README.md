@@ -1,14 +1,14 @@
 # LUSE en otros paneles
 
-Instalación: script en `~/.local/bin/ai-uso`, iconos en `~/.local/share/ai-uso/iconos/{claude,codex}-symbolic.svg`. Requiere Python 3.8+.
+Instalación: script en `~/.local/bin/luse`, iconos en `~/.local/share/luse/iconos/{claude,codex}-symbolic.svg`. Requiere Python 3.8+.
 
 ## Waybar (Hyprland/Sway)
 
-`~/.config/waybar/config.jsonc` (añade `"custom/ai-uso"` a `modules-right`):
+`~/.config/waybar/config.jsonc` (añade `"custom/luse"` a `modules-right`):
 
 ```jsonc
-"custom/ai-uso": {
-  "exec": "~/.local/bin/ai-uso --waybar",
+"custom/luse": {
+  "exec": "~/.local/bin/luse --waybar",
   "return-type": "json",
   "interval": 180,
   "on-click": "pkill -RTMIN+8 waybar",
@@ -19,27 +19,27 @@ Instalación: script en `~/.local/bin/ai-uso`, iconos en `~/.local/share/ai-uso/
 `~/.config/waybar/style.css`:
 
 ```css
-#custom-ai-uso.alto { color: #e5484d; }
-#custom-ai-uso.viejo { opacity: 0.6; }
+#custom-luse.alto { color: #e5484d; }
+#custom-luse.viejo { opacity: 0.6; }
 ```
 
 ## XFCE (plugin Genmon)
 
 Añade «Monitor genérico» al panel y en sus propiedades:
 
-- Comando: `/home/TU_USUARIO/.local/bin/ai-uso --genmon` (Genmon no expande `~`)
+- Comando: `/home/TU_USUARIO/.local/bin/luse --genmon` (Genmon no expande `~`)
 - Periodo: `180` s
 
 ## Cinnamon (Linux Mint)
 
 Instala el applet «Command Runner» desde Configuración del sistema → Applets → Descargar y configúralo con:
 
-- Comando: `/home/TU_USUARIO/.local/bin/ai-uso`
+- Comando: `/home/TU_USUARIO/.local/bin/luse`
 - Intervalo: `180` s
 
 ## MATE
 
-Añade el applet «Comando» al panel (paquete `mate-applets`) con el comando `/home/TU_USUARIO/.local/bin/ai-uso` e intervalo de `180` s.
+Añade el applet «Comando» al panel (paquete `mate-applets`) con el comando `/home/TU_USUARIO/.local/bin/luse` e intervalo de `180` s.
 
 ## Close & Go en cualquier panel
 
@@ -48,18 +48,18 @@ Asigna un atajo de teclado o un lanzador a `close-go toggle`. Para saber si est�
 ## Polybar
 
 ```ini
-[module/ai-uso]
+[module/luse]
 type = custom/script
-exec = ~/.local/bin/ai-uso
+exec = ~/.local/bin/luse
 interval = 180
-click-left = notify-send "LUSE" "$(~/.local/bin/ai-uso -v)"
+click-left = notify-send "LUSE" "$(~/.local/bin/luse -v)"
 ```
 
 ## i3blocks
 
 ```ini
-[ai-uso]
-command=~/.local/bin/ai-uso
+[luse]
+command=~/.local/bin/luse
 interval=180
 ```
 
@@ -68,8 +68,8 @@ interval=180
 ```toml
 [[block]]
 block = "custom"
-command = "~/.local/bin/ai-uso"
+command = "~/.local/bin/luse"
 interval = 180
 ```
 
-Cualquier panel que ejecute un comando periódico: `ai-uso` (texto), `ai-uso -v` (detalle), `ai-uso --json` (datos).
+Cualquier panel que ejecute un comando periódico: `luse` (texto), `luse -v` (detalle), `luse --json` (datos).

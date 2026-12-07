@@ -1,68 +1,68 @@
-.ai-uso-panel {
+.luse-panel {
     spacing: 8px;
 }
 
-.ai-uso-panel-service,
-.ai-uso-number {
+.luse-panel-service,
+.luse-number {
     spacing: 3px;
 }
 
-.ai-uso-panel-value,
-.ai-uso-menu-percent,
-.ai-uso-limit-value,
-.ai-uso-limit-reset {
+.luse-panel-value,
+.luse-menu-percent,
+.luse-limit-value,
+.luse-limit-reset {
     font-feature-settings: "tnum";
 }
 
-.ai-uso-panel-value {
+.luse-panel-value {
     font-size: 0.85em;
 }
 
-.ai-uso-logo {
+.luse-logo {
     margin-right: 8px;
 }
 
-.ai-uso-tema {
+.luse-tema {
     font-family: monospace;
     font-size: 0.85em;
     padding: 0 6px;
 }
 
-.ai-uso-menu {
+.luse-menu {
     width: 21em;
 }
 
-.ai-uso-static-item {
+.luse-static-item {
     padding: 0;
     background-color: transparent;
 }
 
-.ai-uso-static-item:hover,
-.ai-uso-static-item:focus,
-.ai-uso-static-item:active {
+.luse-static-item:hover,
+.luse-static-item:focus,
+.luse-static-item:active {
     background-color: transparent;
 }
 
-.ai-uso-header-item {
+.luse-header-item {
     padding: 12px 16px 8px;
 }
 
-.ai-uso-header,
-.ai-uso-close-go {
+.luse-header,
+.luse-close-go {
     spacing: 12px;
 }
 
-.ai-uso-title,
-.ai-uso-service-name,
-.ai-uso-close-go-title {
+.luse-title,
+.luse-service-name,
+.luse-close-go-title {
     font-weight: 600;
 }
 
-.ai-uso-title {
+.luse-title {
     font-size: 1.08em;
 }
 
-.ai-uso-icon-button {
+.luse-icon-button {
     width: 32px;
     height: 32px;
     padding: 0;
@@ -70,196 +70,196 @@
     background-color: transparent;
 }
 
-.ai-uso-icon-button:hover,
-.ai-uso-icon-button:focus {
+.luse-icon-button:hover,
+.luse-icon-button:focus {
     background-color: rgba(127, 127, 127, 0.16);
 }
 
-.ai-uso-icon-button:active {
+.luse-icon-button:active {
     background-color: rgba(127, 127, 127, 0.24);
 }
 
-.ai-uso-service-item {
+.luse-service-item {
     padding: 8px 16px;
 }
 
-.ai-uso-empty-item {
+.luse-empty-item {
     padding: 12px 16px;
 }
 
-.ai-uso-empty-label {
+.luse-empty-label {
     font-size: 0.82em;
 }
 
-.ai-uso-close-go-item {
+.luse-close-go-item {
     padding: 8px 16px 12px;
 }
 
-.ai-uso-service-content {
+.luse-service-content {
     spacing: 12px;
 }
 
-.ai-uso-service-top {
+.luse-service-top {
     spacing: 12px;
 }
 
-.ai-uso-identity {
+.luse-identity {
     spacing: 0;
 }
 
-.ai-uso-status,
-.ai-uso-close-go-subtitle,
-.ai-uso-limit-value,
-.ai-uso-limit-reset,
-.ai-uso-segment-button {
+.luse-status,
+.luse-close-go-subtitle,
+.luse-limit-value,
+.luse-limit-reset,
+.luse-segment-button {
     font-size: 0.82em;
 }
 
-.ai-uso-switch-button {
+.luse-switch-button {
     padding: 0;
     background-color: transparent;
 }
 
-.ai-uso-switch-button:hover,
-.ai-uso-switch-button:focus,
-.ai-uso-switch-button:active {
+.luse-switch-button:hover,
+.luse-switch-button:focus,
+.luse-switch-button:active {
     background-color: transparent;
 }
 
-.ai-uso-menu-percent {
+.luse-menu-percent {
     font-size: 1.6em;
     font-weight: 500;
 }
 
-.ai-uso-limit {
+.luse-limit {
     spacing: 5px;
 }
 
-.ai-uso-bar {
+.luse-bar {
     height: 4px;
 }
 
-.ai-uso-bar-fill {
+.luse-bar-fill {
     height: 4px;
     border-radius: 99px;
 }
 
-.ai-uso-segmented-buttons {
+.luse-segmented-buttons {
     padding: 2px;
 }
 
-.ai-uso-segment-button {
+.luse-segment-button {
     min-width: 3.65em;
     height: 24px;
     padding: 0 5px;
     border-radius: 99px;
 }
 
-.ai-uso-segment-button-inactive {
+.luse-segment-button-inactive {
     font-weight: 400;
     background-color: transparent;
 }
 
-.ai-uso-segment-button-active {
+.luse-segment-button-active {
     font-weight: 600;
     background-color: rgba(127, 127, 127, 0.18);
 }
 
-.ai-uso-segment-button:hover,
-.ai-uso-segment-button:focus {
+.luse-segment-button:hover,
+.luse-segment-button:focus {
     background-color: rgba(127, 127, 127, 0.2);
 }
 
-.ai-uso-segment-button:active {
+.luse-segment-button:active {
     background-color: rgba(127, 127, 127, 0.28);
 }
 
-.ai-uso-accent {
+.luse-accent {
     color: #3584e4;
     color: -st-accent-color;
 }
 
-.ai-uso-warning {
+.luse-warning {
     color: #ff9d00;
 }
 
-.ai-uso-critical {
+.luse-critical {
     color: #ed333b;
 }
 
-.ai-uso-bar-fill.ai-uso-accent {
+.luse-bar-fill.luse-accent {
     background-color: #3584e4;
     background-color: -st-accent-color;
 }
 
-.ai-uso-bar-fill.ai-uso-warning {
+.luse-bar-fill.luse-warning {
     background-color: #ff9d00;
 }
 
-.ai-uso-bar-fill.ai-uso-critical {
+.luse-bar-fill.luse-critical {
     background-color: #ed333b;
 }
 
-.ai-uso-resources-item {
+.luse-resources-item {
     padding: 4px 16px 14px;
 }
 
-.ai-uso-resources {
+.luse-resources {
     spacing: 4px;
     padding-top: 10px;
     border-top: 1px solid rgba(127, 127, 127, 0.18);
 }
 
-.ai-uso-resource-row {
+.luse-resource-row {
     spacing: 12px;
 }
 
-.ai-uso-data {
+.luse-data {
     font-size: 0.82em;
     font-feature-settings: "tnum";
 }
 
-.ai-uso-data-name {
+.luse-data-name {
     min-width: 4.4em;
 }
 
-.ai-uso-data-cpu,
-.ai-uso-data-gpu {
+.luse-data-cpu,
+.luse-data-gpu {
     min-width: 3.6em;
 }
 
-.ai-uso-data-ram {
+.luse-data-ram {
     min-width: 6.8em;
 }
 
-.ai-uso-settings-item {
+.luse-settings-item {
     padding: 0 16px 16px;
 }
 
-.ai-uso-settings {
+.luse-settings {
     spacing: 10px;
 }
 
-.ai-uso-section {
+.luse-section {
     font-size: 0.82em;
     font-weight: 600;
     padding-top: 6px;
 }
 
-.ai-uso-note {
+.luse-note {
     font-size: 0.82em;
 }
 
-.ai-uso-setting-row,
-.ai-uso-stepper {
+.luse-setting-row,
+.luse-stepper {
     spacing: 8px;
 }
 
-.ai-uso-chips {
+.luse-chips {
     spacing: 4px;
 }
 
-.ai-uso-chip {
+.luse-chip {
     min-width: 28px;
     height: 28px;
     padding: 0;
@@ -268,48 +268,48 @@
     background-color: rgba(127, 127, 127, 0.14);
 }
 
-.ai-uso-chip-wide {
+.luse-chip-wide {
     padding: 0 10px;
 }
 
-.ai-uso-chip:hover,
-.ai-uso-chip:focus {
+.luse-chip:hover,
+.luse-chip:focus {
     background-color: rgba(127, 127, 127, 0.24);
 }
 
-.ai-uso-chip-active,
-.ai-uso-chip-active:hover,
-.ai-uso-chip-active:focus {
+.luse-chip-active,
+.luse-chip-active:hover,
+.luse-chip-active:focus {
     font-weight: 600;
     color: #ffffff;
     background-color: #3584e4;
     background-color: -st-accent-color;
 }
 
-.ai-uso-stepper-value {
+.luse-stepper-value {
     min-width: 5.6em;
     text-align: center;
 }
 
-.ai-uso-reset-confirm,
-.ai-uso-reset-confirm:hover,
-.ai-uso-reset-confirm:focus {
+.luse-reset-confirm,
+.luse-reset-confirm:hover,
+.luse-reset-confirm:focus {
     font-weight: 600;
     color: #ffffff;
     background-color: #ed333b;
 }
 
-.ai-uso-tab-page {
+.luse-tab-page {
     padding-top: 6px;
 }
 
-.ai-uso-panel-initials {
+.luse-panel-initials {
     font-size: 0.7em;
     font-weight: 700;
     padding: 0 2px;
 }
 
-.ai-uso-avatar {
+.luse-avatar {
     width: 32px;
     height: 32px;
     border-radius: 16px;
@@ -319,66 +319,77 @@
     text-align: center;
 }
 
-.ai-uso-account {
+.luse-account {
     border-top: 2px solid transparent;
     border-bottom: 2px solid transparent;
 }
 
-.ai-uso-account.ai-uso-drop-before {
+.luse-account.luse-drop-before {
     border-top-color: #3584e4;
 }
 
-.ai-uso-account.ai-uso-drop-after {
+.luse-account.luse-drop-after {
     border-bottom-color: #3584e4;
 }
 
-.ai-uso-drag-handle {
+.luse-drag-handle {
     padding: 6px 2px;
     border-radius: 6px;
     color: rgba(127, 127, 127, 0.9);
 }
 
-.ai-uso-drag-handle:hover,
-.ai-uso-drag-handle:focus {
+.luse-drag-handle:hover,
+.luse-drag-handle:focus {
     background-color: rgba(127, 127, 127, 0.16);
 }
 
-.ai-uso-account-detail {
+.luse-account-detail {
     spacing: 6px;
 }
 
-.ai-uso-account-menu {
+.luse-account-menu {
     margin: 2px 0 6px 68px;
     padding: 6px 0;
     border-radius: 12px;
     background-color: rgba(127, 127, 127, 0.12);
 }
 
-.ai-uso-account-menu-item {
+.luse-account-menu-item {
     padding: 8px 12px;
     border-radius: 0;
 }
 
-.ai-uso-account-menu-item:hover,
-.ai-uso-account-menu-item:focus {
+.luse-account-menu-item:hover,
+.luse-account-menu-item:focus {
     background-color: rgba(127, 127, 127, 0.16);
 }
 
-.ai-uso-account-menu-item-box {
+.luse-account-menu-item-box {
     spacing: 12px;
 }
 
-.ai-uso-account-menu-separator {
+.luse-account-menu-separator {
     height: 1px;
     margin: 6px 0;
     background-color: rgba(127, 127, 127, 0.24);
 }
 
-.ai-uso-account-confirm {
+.luse-account-confirm {
     spacing: 6px;
     margin: 2px 0 6px 68px;
 }
 
-.ai-uso-account-confirm .ai-uso-chip {
+.luse-account-confirm .luse-chip {
     padding: 0 10px;
+}
+
+.luse-qr-box {
+    spacing: 8px;
+    padding: 4px 0 8px;
+}
+
+.luse-qr {
+    width: 152px;
+    height: 152px;
+    border-radius: 10px;
 }

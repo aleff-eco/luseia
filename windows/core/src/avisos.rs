@@ -72,7 +72,6 @@ struct Aviso {
     titulo: String,
     mensaje: String,
     prioridad: u8,
-    tag: &'static str,
 }
 
 impl Aviso {
@@ -81,10 +80,9 @@ impl Aviso {
         es: (impl Into<String>, impl Into<String>),
         en: (impl Into<String>, impl Into<String>),
         prioridad: u8,
-        tag: &'static str,
     ) -> Self {
         let (titulo, mensaje) = if espanol { (es.0.into(), es.1.into()) } else { (en.0.into(), en.1.into()) };
-        Self { titulo, mensaje, prioridad, tag }
+        Self { titulo, mensaje, prioridad }
     }
 }
 
@@ -181,7 +179,17 @@ fn estado_json_de(cfg: &Config) -> Value {
         "umbrales": cfg.umbrales,
         "eventos": cfg.eventos,
         "enlace": if cfg.tema.is_empty() { String::new() } else { format!("{}/{}", cfg.servidor, cfg.tema) },
+        "qr": if cfg.tema.is_empty() { Vec::new() } else { qr_filas(&format!("{}/{}", cfg.servidor, cfg.tema)) },
     })
+}
+
+fn qr_filas(texto: &str) -> Vec<String> {
+    let Ok(codigo) = qrcode::QrCode::new(texto) else { return Vec::new() };
+    let colores = codigo.to_colors();
+    colores
+        .chunks(codigo.width())
+        .map(|fila| fila.iter().map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' }).collect())
+        .collect()
 }
 
 pub fn estado_json() -> Value {
@@ -202,7 +210,7 @@ pub fn configurar(cambios: &Value) -> Result<Cambio, String> {
     Ok(Cambio { estado: estado_json_de(&cfg), probar })
 }
 
-fn es_espanol() -> bool {
+pub fn es_espanol() -> bool {
     for clave in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std::env::var(clave).is_ok_and(|v| v.to_ascii_lowercase().starts_with("es")) {
             return true;
@@ -246,7 +254,7 @@ fn enviar(cfg: &Config, aviso: Aviso) -> bool {
         "title": aviso.titulo,
         "message": aviso.mensaje,
         "priority": aviso.prioridad,
-        "tags": [aviso.tag.to_string(), equipo()],
+        "tags": [equipo()],
         "icon": ICONO,
     }))
     .unwrap_or_default();
@@ -268,7 +276,12 @@ fn despachar(evento: &str, aviso: Aviso, asincrono: bool) {
 }
 
 fn prueba() -> Aviso {
-    Aviso::segun(es_espanol(), ("LUSE conectado", "Así se verán tus avisos."), ("LUSE connected", "This is how your alerts will look."), 3, "white_check_mark")
+    Aviso::segun(
+        es_espanol(),
+        ("Los avisos de LUSE están activos", "Aquí te avisaremos sobre tu uso y Fresh Start."),
+        ("LUSE alerts are active", "We'll notify you here about your usage and Fresh Start."),
+        3,
+    )
 }
 
 pub fn probar() -> bool {
@@ -288,21 +301,39 @@ fn horas(cfg: &renovar::Config) -> String {
 }
 
 fn dias(cfg: &renovar::Config, espanol: bool) -> String {
-    let letras = if espanol { ["L", "M", "X", "J", "V", "S", "D"] } else { ["M", "T", "W", "T", "F", "S", "S"] };
-    cfg.dias.iter().filter_map(|d| letras.get(*d as usize)).copied().collect::<Vec<_>>().join(" ")
+    let nombres = if espanol {
+        ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    } else {
+        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    };
+    let elegidos = cfg.dias.iter().filter_map(|d| nombres.get(*d as usize)).copied().collect::<Vec<_>>();
+    let seguidos = cfg.dias.len() > 1 && cfg.dias.windows(2).all(|dias| dias[1] == dias[0] + 1);
+    if seguidos {
+        if espanol { format!("de {} a {}", elegidos[0], elegidos[elegidos.len() - 1]) } else { format!("{} through {}", elegidos[0], elegidos[elegidos.len() - 1]) }
+    } else if let Some((ultimo, anteriores)) = elegidos.split_last() {
+        if anteriores.is_empty() {
+            (*ultimo).into()
+        } else {
+            format!("{} {} {ultimo}", anteriores.join(", "), if espanol { "y" } else { "and" })
+        }
+    } else {
+        String::new()
+    }
 }
 
 pub fn estado_fresh(cfg: &renovar::Config, activo: bool) {
     let es = es_espanol();
     let aviso = if activo {
+        let inicio = format!("{:02}:00", cfg.desde);
+        let dias_es = dias(cfg, true);
         Aviso::segun(
             es,
-            ("Fresh Start activado", format!("Tus fresh inician a las {} ({}).", horas(cfg), dias(cfg, true))),
-            ("Fresh Start on", format!("Your fresh starts begin at {} ({}).", horas(cfg), dias(cfg, false))),
-            3, "alarm_clock",
+            ("Fresh Start activado", if dias_es.is_empty() { format!("Desde las {inicio}.") } else { format!("{}{} desde las {inicio}.", dias_es[..1].to_uppercase(), &dias_es[1..]) }),
+            ("Fresh Start on", if cfg.dias.is_empty() { format!("From {inicio}.") } else { format!("{} from {inicio}.", dias(cfg, false)) }),
+            3,
         )
     } else {
-        Aviso::segun(es, ("Fresh Start desactivado", "Ya no se iniciarán tus ventanas automáticamente."), ("Fresh Start off", "Your windows will no longer start automatically."), 2, "alarm_clock")
+        Aviso::segun(es, ("Fresh Start desactivado", "Las ventanas ya no se iniciarán automáticamente."), ("Fresh Start off", "Windows will no longer start automatically."), 2)
     };
     despachar("estado", aviso, true);
 }
@@ -310,9 +341,9 @@ pub fn estado_fresh(cfg: &renovar::Config, activo: bool) {
 pub fn estado_close_go(activo: bool) {
     let es = es_espanol();
     let aviso = if activo {
-        Aviso::segun(es, ("Close & Go activado", "Puedes cerrar la tapa: tus agentes siguen trabajando."), ("Close & Go on", "You can close the lid: your agents keep working."), 3, "laptop")
+        Aviso::segun(es, ("Close & Go activado", "Puedes cerrar la tapa. Los agentes seguirán trabajando."), ("Close & Go on", "You can close the lid. Agents will keep working."), 3)
     } else {
-        Aviso::segun(es, ("Close & Go desactivado", "El equipo vuelve a suspenderse al cerrar la tapa."), ("Close & Go off", "Closing the lid suspends the computer again."), 2, "laptop")
+        Aviso::segun(es, ("Close & Go desactivado", "El equipo vuelve a suspenderse al cerrar la tapa."), ("Close & Go off", "Closing the lid suspends the computer again."), 2)
     };
     despachar("estado", aviso, true);
 }
@@ -338,27 +369,29 @@ pub fn resultado_fresh(nombre: &str, res: &crate::ping::Resultado, cfg: &renovar
         let primero = estado.dia != dia;
         estado.dia = dia;
         let _ = rutas::guardar(&rutas::avisos_estado(), &estado);
-        let inicio = res.reinicio.map(|r| r - renovar::VENTANA as f64).unwrap_or_else(|| inicio_actual(cfg, ahora));
-        let siguiente = res.reinicio.unwrap_or(inicio + renovar::VENTANA as f64);
-        let mut mensaje = if es {
-            format!("Tu fresh de las {} se realizó correctamente. Se reinicia a las {}.", reloj(inicio), reloj(siguiente))
-        } else {
-            format!("Your {} fresh start worked. It resets at {}.", reloj(inicio), reloj(siguiente))
-        };
+        let siguiente = res.reinicio.unwrap_or_else(|| inicio_actual(cfg, ahora) + renovar::VENTANA as f64);
+        let mut mensaje = if es { format!("Disponible hasta las {}.", reloj(siguiente)) } else { format!("Available until {}.", reloj(siguiente)) };
         if primero {
             mensaje.push_str(if es { "\nHoy: " } else { "\nToday: " });
             mensaje.push_str(&horas(cfg));
         }
-        despachar("fresh", Aviso { titulo: format!("Fresh Start · {titulo}"), mensaje, prioridad: 3, tag: "fire" }, false);
+        despachar(
+            "fresh",
+            Aviso {
+                titulo: if es { format!("{titulo}: ventana iniciada") } else { format!("{titulo}: window started") },
+                mensaje,
+                prioridad: 3,
+            },
+            false,
+        );
     } else if fallos_antes == 0 {
-        let inicio = inicio_actual(cfg, ahora);
         despachar(
             "fallo",
             Aviso::segun(
                 es,
-                (format!("Fresh Start falló · {titulo}"), format!("No se pudo iniciar tu ventana de las {}. LUSE lo reintentará.", reloj(inicio))),
-                (format!("Fresh Start failed · {titulo}"), format!("Couldn't start your {} window. LUSE will retry.", reloj(inicio))),
-                4, "warning",
+                (format!("No se pudo iniciar la ventana de {titulo}"), "LUSE lo volverá a intentar en unos minutos."),
+                (format!("Couldn't start the {titulo} window"), "LUSE will try again in a few minutes."),
+                4,
             ),
             false,
         );
@@ -388,10 +421,10 @@ fn cruzar(niveles: &mut BTreeMap<String, Nivel>, nombre: &str, ventana: Option<f
 
 fn fecha_reinicio(ts: f64, espanol: bool) -> String {
     let Some(t) = renovar::fecha(ts.round()) else { return reloj(ts) };
-    let dias_es = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
-    let dias_en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let dias_es = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+    let dias_en = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     let dia = if espanol { dias_es[t.weekday().num_days_from_monday() as usize] } else { dias_en[t.weekday().num_days_from_monday() as usize] };
-    format!("{dia} {:02}:{:02}", t.hour(), t.minute())
+    if espanol { format!("{dia} a las {:02}:{:02}", t.hour(), t.minute()) } else { format!("{dia} at {:02}:{:02}", t.hour(), t.minute()) }
 }
 
 fn fresh_iniciara(nombre: &str, reinicio: f64, cfg: &renovar::Config) -> bool {
@@ -420,15 +453,22 @@ fn decidir_uso(
                 Aviso::segun(
                     espanol,
                     (
-                        if limite { format!("{titulo} llegó al límite") } else { format!("{titulo} al {actual} %") },
-                        format!("Sesión al {actual} %. Se reinicia a las {}.", reloj(d.reinicio.unwrap_or(0.0))),
+                        if limite { format!("{titulo} alcanzó el límite") } else { format!("{titulo} usó el {actual} % de la sesión") },
+                        if limite {
+                            format!("Podrás usarlo de nuevo a las {}.", reloj(d.reinicio.unwrap_or(0.0)))
+                        } else {
+                            format!("Se restablece a las {}.", reloj(d.reinicio.unwrap_or(0.0)))
+                        },
                     ),
                     (
-                        if limite { format!("{titulo} hit its limit") } else { format!("{titulo} at {actual}%") },
-                        format!("Session at {actual}%. Resets at {}.", reloj(d.reinicio.unwrap_or(0.0))),
+                        if limite { format!("{titulo} reached the limit") } else { format!("{titulo} used {actual}% of the session") },
+                        if limite {
+                            format!("You can use it again at {}.", reloj(d.reinicio.unwrap_or(0.0)))
+                        } else {
+                            format!("Resets at {}.", reloj(d.reinicio.unwrap_or(0.0)))
+                        },
                     ),
-                    if limite { 5 } else if actual == 95 { 4 } else { 3 },
-                    if limite { "rotating_light" } else { "chart_with_upwards_trend" },
+                    if limite { 5 } else { 3 },
                 ),
             ));
         }
@@ -439,9 +479,9 @@ fn decidir_uso(
                 "uso",
                 Aviso::segun(
                     espanol,
-                    (format!("{titulo}: semana al {semanal} %"), format!("Se reinicia el {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), true))),
-                    (format!("{titulo}: week at {semanal}%"), format!("Resets {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), false))),
-                    4, "calendar",
+                    (format!("{titulo} usó el {semanal} % de la semana"), format!("Se restablece el {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), true))),
+                    (format!("{titulo} used {semanal}% of the week"), format!("Resets {}.", fecha_reinicio(d.reinicio_semana.unwrap_or(0.0), false))),
+                    3,
                 ),
             ));
         }
@@ -450,7 +490,7 @@ fn decidir_uso(
         match estado.sesion.insert(nombre.clone(), vencida) {
             Some(false) if vencida && cfg.eventos.sesion => avisos.push((
                 "sesion",
-                Aviso::segun(espanol, (format!("Sesión vencida · {titulo}"), "Inicia sesión de nuevo para ver tu uso y seguir con Fresh Start."), (format!("Session expired · {titulo}"), "Sign in again to see your usage and keep Fresh Start working."), 4, "key"),
+                Aviso::segun(espanol, (format!("Vuelve a iniciar sesión en {titulo}"), "Abre LUSE e inicia sesión."), (format!("Sign in to {titulo} again"), "Open LUSE and sign in."), 4),
             )),
             _ => {}
         }
@@ -462,7 +502,7 @@ fn decidir_uso(
                 if cfg.eventos.listo && !fresh_iniciara(nombre, reinicio, fresh) {
                     avisos.push((
                         "listo",
-                        Aviso::segun(espanol, (format!("Tu refresco está listo · {titulo}"), "Tu ventana de 5 horas se reinició: vuelves a tener el 100 %."), (format!("Your refresh is ready · {titulo}"), "Your 5-hour window reset: you're back to 100%."), 3, "sparkles"),
+                        Aviso::segun(espanol, (format!("{titulo} ya está disponible"), "Se restableció tu límite de sesión."), (format!("{titulo} is available again"), "Your session limit has reset."), 3),
                     ));
                 }
             }
@@ -520,9 +560,9 @@ mod tests {
         assert!(decidir_uso(&cfg, &mut estado, &datos(85.0, 5000.0), &fresh, 1000.0, true).is_empty());
         assert!(decidir_uso(&cfg, &mut estado, &datos(85.0, 5000.0), &fresh, 1100.0, true).is_empty());
         let avisos = decidir_uso(&cfg, &mut estado, &datos(96.0, 5000.0), &fresh, 1200.0, true);
-        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo.starts_with("Claude") && aviso.titulo.ends_with(" al 95 %")));
+        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo.starts_with("Claude") && aviso.titulo.ends_with(" usó el 95 % de la sesión") && aviso.prioridad == 3));
         let avisos = decidir_uso(&cfg, &mut estado, &datos(85.0, 8000.0), &fresh, 5100.0, true);
-        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo.starts_with("Claude") && aviso.titulo.ends_with(" al 80 %")));
+        assert!(avisos.iter().any(|(evento, aviso)| *evento == "uso" && aviso.titulo.starts_with("Claude") && aviso.titulo.ends_with(" usó el 80 % de la sesión") && aviso.prioridad == 3));
     }
 
     #[test]

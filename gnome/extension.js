@@ -18,11 +18,11 @@ const PANEL_RING_SIZE = 20;
 const MENU_INDICATOR_SIZE = 32;
 const STALE_OPACITY = 128;
 const BAR_DURATION = 200;
-const TONE_CLASSES = ['ai-uso-accent', 'ai-uso-warning', 'ai-uso-critical'];
+const TONE_CLASSES = ['luse-accent', 'luse-warning', 'luse-critical'];
 const UMBRALES = [75, 80, 90, 95, 100];
 const EVENTOS = ['estado', 'fresh', 'fallo', 'uso', 'listo', 'sesion'];
 const icono = name => new Gio.FileIcon({
-    file: Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_data_dir(), 'ai-uso', 'iconos', `${name}.svg`])),
+    file: Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_data_dir(), 'luse', 'iconos', `${name}.svg`])),
 });
 const TEXTOS = {
     es: {
@@ -65,6 +65,7 @@ const TEXTOS = {
         enviado: 'Enviado',
         noEnviado: 'No se pudo enviar',
         avisosAyuda: 'Instala ntfy en tu celular y suscríbete a este tema.',
+        avisosQr: 'Escanéalo con la cámara del celular para abrir el tema y suscribirte en ntfy.',
         avisarAl: 'Avisar al',
         avisarDe: 'Avisar de',
         general: 'General',
@@ -152,6 +153,7 @@ const TEXTOS = {
         enviado: 'Sent',
         noEnviado: 'Could not send',
         avisosAyuda: 'Install ntfy on your phone and subscribe to this topic.',
+        avisosQr: 'Scan it with your phone camera to open the topic and subscribe in ntfy.',
         avisarAl: 'Alert at',
         avisarDe: 'Alert me about',
         general: 'General',
@@ -302,12 +304,12 @@ function formatLoad(value) {
 
 function toneClass(value) {
     if (typeof value !== 'number' || !Number.isFinite(value))
-        return 'ai-uso-accent';
+        return 'luse-accent';
     if (value >= 95)
-        return 'ai-uso-critical';
+        return 'luse-critical';
     if (value >= 80)
-        return 'ai-uso-warning';
-    return 'ai-uso-accent';
+        return 'luse-warning';
+    return 'luse-accent';
 }
 
 const UsageIndicator = GObject.registerClass(
@@ -351,7 +353,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._serviceOrder = [];
         this._configDirectory = Gio.File.new_for_path(GLib.build_filenamev([
             GLib.get_user_config_dir(),
-            'ai-uso',
+            'luse',
         ]));
         this._configFile = this._configDirectory.get_child('gnome.json');
 
@@ -361,7 +363,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._loadPreferences();
         const closeGoIcon = icono('closego-symbolic');
 
-        this._panelBox = new St.BoxLayout({style_class: 'ai-uso-panel'});
+        this._panelBox = new St.BoxLayout({style_class: 'luse-panel'});
         this._closeGoPanelIcon = new St.Icon({
             gicon: closeGoIcon,
             icon_size: PANEL_LOGO_SIZE,
@@ -377,7 +379,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._panelBox.add_child(this._panelEmpty);
         this.add_child(this._panelBox);
 
-        this.menu.box.add_style_class_name('ai-uso-menu');
+        this.menu.box.add_style_class_name('luse-menu');
         this._createHeader();
         this._services = {};
         this._createEmptyState();
@@ -470,7 +472,7 @@ class UsageIndicator extends PanelMenu.Button {
             reactive: false,
             can_focus: false,
         });
-        item.add_style_class_name('ai-uso-static-item');
+        item.add_style_class_name('luse-static-item');
         item.add_style_class_name(styleClass);
         this.menu.addMenuItem(item);
         if (this._buildingSettings)
@@ -479,13 +481,13 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createHeader() {
-        const item = this._createStaticItem('ai-uso-header-item');
-        const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-header'});
+        const item = this._createStaticItem('luse-header-item');
+        const row = new St.BoxLayout({x_expand: true, style_class: 'luse-header'});
         this._title = new St.Label({
             text: T.cabecera,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-title',
+            style_class: 'luse-title',
         });
         this._backButton = this._createIconButton('go-previous-symbolic', T.volver, () => this._showSettings(false));
         this._refreshButton = this._createIconButton('view-refresh-symbolic', T.actualizar, () => this.refresh(true));
@@ -494,7 +496,7 @@ class UsageIndicator extends PanelMenu.Button {
             gicon: icono('luse'),
             icon_size: PANEL_LOGO_SIZE,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-logo',
+            style_class: 'luse-logo',
         });
         row.add_child(this._backButton);
         row.add_child(this._logo);
@@ -509,7 +511,7 @@ class UsageIndicator extends PanelMenu.Button {
             can_focus: true,
             reactive: true,
             accessible_name: accessibleName,
-            style_class: 'ai-uso-icon-button',
+            style_class: 'luse-icon-button',
             child: new St.Icon({icon_name: iconName, icon_size: 16}),
         });
         this._connect(button, 'clicked', callback);
@@ -538,27 +540,27 @@ class UsageIndicator extends PanelMenu.Button {
         const icon = new St.Icon({gicon, icon_size: PANEL_LOGO_SIZE});
         const initials = new St.Label({
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-panel-initials',
+            style_class: 'luse-panel-initials',
             visible: false,
         });
         const label = new St.Label({
             text: '–',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-panel-value',
+            style_class: 'luse-panel-value',
         });
-        const numberBox = new St.BoxLayout({style_class: 'ai-uso-number'});
+        const numberBox = new St.BoxLayout({style_class: 'luse-number'});
         numberBox.add_child(icon);
         numberBox.add_child(initials);
         numberBox.add_child(label);
         const circle = this._createCircle(gicon, PANEL_RING_SIZE);
-        const box = new St.BoxLayout({style_class: 'ai-uso-panel-service'});
+        const box = new St.BoxLayout({style_class: 'luse-panel-service'});
         box.add_child(numberBox);
         box.add_child(circle.actor);
         return {box, numberBox, label, initials, ...circle};
     }
 
     _createCircle(gicon, size) {
-        const ring = new St.DrawingArea({style_class: 'ai-uso-ring ai-uso-accent'});
+        const ring = new St.DrawingArea({style_class: 'luse-ring luse-accent'});
         ring.set_size(size, size);
         const ringState = {value: null};
         this._connect(ring, 'repaint', area => this._drawRing(area, ringState.value));
@@ -570,12 +572,30 @@ class UsageIndicator extends PanelMenu.Button {
         });
         const actor = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
-            style_class: 'ai-uso-circle',
+            style_class: 'luse-circle',
         });
         actor.set_size(size, size);
         actor.add_child(ring);
         actor.add_child(icon);
         return {actor, ring, ringState};
+    }
+
+    _drawQr(area) {
+        const cr = area.get_context();
+        const [width, height] = area.get_surface_size();
+        const filas = this._avisos?.qr ?? [];
+        const lado = filas.length + 4;
+        const celda = Math.floor(Math.min(width, height) / lado);
+        const margen = Math.floor((Math.min(width, height) - celda * lado) / 2);
+        cr.setSourceRGB(1, 1, 1);
+        cr.paint();
+        cr.setSourceRGB(0, 0, 0);
+        filas.forEach((fila, y) => [...fila].forEach((c, x) => {
+            if (c === '1')
+                cr.rectangle(margen + (x + 2) * celda, margen + (y + 2) * celda, celda, celda);
+        }));
+        cr.fill();
+        cr.$dispose();
     }
 
     _drawRing(area, value) {
@@ -636,13 +656,13 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createServiceMenu(name, gicon) {
-        const item = this._createStaticItem('ai-uso-service-item');
+        const item = this._createStaticItem('luse-service-item');
         const content = new St.BoxLayout({
             vertical: true,
             x_expand: true,
-            style_class: 'ai-uso-service-content',
+            style_class: 'luse-service-content',
         });
-        const top = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-service-top'});
+        const top = new St.BoxLayout({x_expand: true, style_class: 'luse-service-top'});
         const logo = new St.Icon({
             gicon,
             icon_size: MENU_INDICATOR_SIZE,
@@ -651,7 +671,7 @@ class UsageIndicator extends PanelMenu.Button {
         const circle = this._createCircle(gicon, MENU_INDICATOR_SIZE);
         const indicator = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
-            style_class: 'ai-uso-menu-indicator',
+            style_class: 'luse-menu-indicator',
         });
         indicator.set_size(MENU_INDICATOR_SIZE, MENU_INDICATOR_SIZE);
         indicator.add_child(logo);
@@ -661,11 +681,11 @@ class UsageIndicator extends PanelMenu.Button {
             vertical: true,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-identity',
+            style_class: 'luse-identity',
         });
-        const title = new St.Label({text: name, style_class: 'ai-uso-service-name'});
+        const title = new St.Label({text: name, style_class: 'luse-service-name'});
         identity.add_child(title);
-        const status = new St.Label({text: T.sinDatos, style_class: 'ai-uso-status'});
+        const status = new St.Label({text: T.sinDatos, style_class: 'luse-status'});
         status.opacity = 178;
         identity.add_child(status);
         const login = new St.Button({
@@ -674,13 +694,13 @@ class UsageIndicator extends PanelMenu.Button {
             reactive: true,
             visible: false,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-chip ai-uso-chip-wide',
+            style_class: 'luse-chip luse-chip-wide',
         });
         this._connect(login, 'clicked', () => this._login(name));
         const percent = new St.Label({
             text: '–',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-menu-percent',
+            style_class: 'luse-menu-percent',
         });
         top.add_child(indicator);
         top.add_child(identity);
@@ -711,11 +731,11 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createEmptyState() {
-        this._emptyItem = this._createStaticItem('ai-uso-empty-item');
+        this._emptyItem = this._createStaticItem('luse-empty-item');
         const label = new St.Label({
             text: T.iniciarSesion,
             x_expand: true,
-            style_class: 'ai-uso-empty-label',
+            style_class: 'luse-empty-label',
         });
         label.clutter_text.line_wrap = true;
         label.opacity = 178;
@@ -726,18 +746,18 @@ class UsageIndicator extends PanelMenu.Button {
         const actor = new St.BoxLayout({
             vertical: true,
             x_expand: true,
-            style_class: 'ai-uso-limit',
+            style_class: 'luse-limit',
         });
         const labels = new St.BoxLayout({x_expand: true});
         const value = new St.Label({
             text: `${label} –`,
             x_expand: true,
-            style_class: 'ai-uso-limit-value',
+            style_class: 'luse-limit-value',
         });
         const reset = new St.Label({
             text: '',
             x_align: Clutter.ActorAlign.END,
-            style_class: 'ai-uso-limit-reset',
+            style_class: 'luse-limit-reset',
         });
         reset.opacity = 178;
         labels.add_child(value);
@@ -745,13 +765,13 @@ class UsageIndicator extends PanelMenu.Button {
         const track = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
             x_expand: true,
-            style_class: 'ai-uso-bar',
+            style_class: 'luse-bar',
         });
         const background = new St.DrawingArea({x_expand: true, y_expand: true});
         const fill = new St.Widget({
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.FILL,
-            style_class: 'ai-uso-bar-fill ai-uso-accent',
+            style_class: 'luse-bar-fill luse-accent',
         });
         track.add_child(background);
         track.add_child(fill);
@@ -765,19 +785,19 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createLoginRow(name, gicon) {
-        const item = this._createStaticItem('ai-uso-service-item');
-        const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-service-top'});
+        const item = this._createStaticItem('luse-service-item');
+        const row = new St.BoxLayout({x_expand: true, style_class: 'luse-service-top'});
         const logo = new St.Icon({gicon, icon_size: MENU_INDICATOR_SIZE, y_align: Clutter.ActorAlign.CENTER});
         logo.opacity = 128;
         const identity = new St.BoxLayout({
             vertical: true,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-identity',
+            style_class: 'luse-identity',
         });
-        const title = new St.Label({text: name, style_class: 'ai-uso-service-name'});
+        const title = new St.Label({text: name, style_class: 'luse-service-name'});
         identity.add_child(title);
-        const status = new St.Label({text: T.sinSesion, style_class: 'ai-uso-status'});
+        const status = new St.Label({text: T.sinSesion, style_class: 'luse-status'});
         status.opacity = 178;
         identity.add_child(status);
         const button = new St.Button({
@@ -785,7 +805,7 @@ class UsageIndicator extends PanelMenu.Button {
             can_focus: true,
             reactive: true,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-chip ai-uso-chip-wide',
+            style_class: 'luse-chip luse-chip-wide',
         });
         this._connect(button, 'clicked', () => this._login(name));
         row.add_child(logo);
@@ -802,7 +822,7 @@ class UsageIndicator extends PanelMenu.Button {
             this.menu.close();
             return;
         }
-        this._aiUso(['--iniciar-sesion', name], data => {
+        this._luse(['--iniciar-sesion', name], data => {
             if (!data.ok)
                 Main.notify(T.cabecera, data.mensaje ?? T.cliNoInstalada);
         });
@@ -820,7 +840,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _loadCuentas() {
-        this._aiUso(['--cuentas'], data => this._applyCuentas(data));
+        this._luse(['--cuentas'], data => this._applyCuentas(data));
     }
 
     _applyCuentas(data) {
@@ -841,10 +861,10 @@ class UsageIndicator extends PanelMenu.Button {
         const activas = ids.filter(id => this._cuentas[id].activa !== false).length;
         for (const [indice, id] of ids.entries()) {
             const info = this._cuentas[id];
-            const fila = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-account'});
-            const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+            const fila = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-account'});
+            const line = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
             const asa = new St.Bin({reactive: true, can_focus: true, track_hover: true, accessible_name: T.arrastrar,
-                style_class: 'ai-uso-drag-handle', y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'luse-drag-handle', y_align: Clutter.ActorAlign.CENTER,
                 child: new St.Icon({icon_name: 'list-drag-handle-symbolic', icon_size: 16})});
             asa.connect('button-press-event', () => {
                 this._arrastrar(asa, indice, ids);
@@ -858,17 +878,17 @@ class UsageIndicator extends PanelMenu.Button {
                 return Clutter.EVENT_STOP;
             });
             line.add_child(asa);
-            const avatar = new St.Bin({style_class: 'ai-uso-avatar', y_align: Clutter.ActorAlign.CENTER,
+            const avatar = new St.Bin({style_class: 'luse-avatar', y_align: Clutter.ActorAlign.CENTER,
                 child: new St.Label({text: info.iniciales ?? '', x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER})});
             avatar.opacity = info.activa === false ? 128 : 255;
             const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
             const title = new St.Label({text: info.nombre ?? id});
             title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
             identity.add_child(title);
-            const detalle = new St.BoxLayout({style_class: 'ai-uso-account-detail'});
+            const detalle = new St.BoxLayout({style_class: 'luse-account-detail'});
             const status = new St.Label({
                 text: [info.servicio ?? id, info.sesion ? info.plan : T.sinSesion].filter(Boolean).join(' · '),
-                style_class: 'ai-uso-note',
+                style_class: 'luse-note',
             });
             status.opacity = 178;
             detalle.add_child(status);
@@ -887,13 +907,13 @@ class UsageIndicator extends PanelMenu.Button {
                 reactive: !(info.activa !== false && activas < 2),
                 accessible_name: info.etiqueta ?? id,
                 y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'ai-uso-switch-button',
+                style_class: 'luse-switch-button',
                 child: toggle,
             });
             button.opacity = button.reactive ? 255 : 128;
             button.connect('clicked', () => this._cuentaAccion('--activar-cuentas', JSON.stringify({[id]: info.activa === false})));
             line.add_child(button);
-            const mas = new St.Button({can_focus: true, accessible_name: T.masOpciones, style_class: 'ai-uso-icon-button',
+            const mas = new St.Button({can_focus: true, accessible_name: T.masOpciones, style_class: 'luse-icon-button',
                 y_align: Clutter.ActorAlign.CENTER, child: new St.Icon({icon_name: 'view-more-symbolic', icon_size: 16})});
             mas.connect('clicked', () => {
                 this._menuCuenta = this._menuCuenta === id ? null : id;
@@ -928,12 +948,12 @@ class UsageIndicator extends PanelMenu.Button {
                 entry.clutter_text.set_selection(0, -1);
             };
             if (this._menuCuenta === id) {
-                const menu = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-account-menu'});
+                const menu = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-account-menu'});
                 const opcion = (icon, texto, cb, activo = true) => {
-                    const contenido = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-account-menu-item-box'});
+                    const contenido = new St.BoxLayout({x_expand: true, style_class: 'luse-account-menu-item-box'});
                     contenido.add_child(new St.Icon({icon_name: icon, icon_size: 16, y_align: Clutter.ActorAlign.CENTER}));
                     contenido.add_child(new St.Label({text: texto, y_align: Clutter.ActorAlign.CENTER}));
-                    const item = new St.Button({can_focus: true, reactive: activo, x_expand: true, style_class: 'ai-uso-account-menu-item', child: contenido});
+                    const item = new St.Button({can_focus: true, reactive: activo, x_expand: true, style_class: 'luse-account-menu-item', child: contenido});
                     item.opacity = activo ? 255 : 97;
                     item.connect('clicked', () => {
                         this._menuCuenta = null;
@@ -947,7 +967,7 @@ class UsageIndicator extends PanelMenu.Button {
                 });
                 opcion(info.barra === false ? 'view-reveal-symbolic' : 'view-conceal-symbolic', info.barra === false ? T.mostrarBarra : T.ocultarBarra,
                     () => this._cuentaAccion('--editar-cuentas', JSON.stringify({[id]: {barra: info.barra === false}})));
-                menu.add_child(new St.Widget({style_class: 'ai-uso-account-menu-separator', x_expand: true}));
+                menu.add_child(new St.Widget({style_class: 'luse-account-menu-separator', x_expand: true}));
                 if (!info.sesion)
                     opcion('avatar-default-symbolic', T.iniciarSesionBoton, () => this._login(id));
                 else if (!info.predeterminada && ids.some(o => this._cuentas[o].servicio === info.servicio && this._cuentas[o].predeterminada))
@@ -960,12 +980,12 @@ class UsageIndicator extends PanelMenu.Button {
             }
 
             if (this._confirmarCuenta === id) {
-                const confirmar = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-account-confirm'});
-                const pregunta = new St.Label({text: T.quitarPregunta, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-note'});
+                const confirmar = new St.BoxLayout({x_expand: true, style_class: 'luse-account-confirm'});
+                const pregunta = new St.Label({text: T.quitarPregunta, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'luse-note'});
                 pregunta.clutter_text.line_wrap = true;
                 confirmar.add_child(pregunta);
                 const boton = (texto, cb) => {
-                    const b = new St.Button({label: texto, can_focus: true, style_class: 'ai-uso-chip', y_align: Clutter.ActorAlign.CENTER});
+                    const b = new St.Button({label: texto, can_focus: true, style_class: 'luse-chip', y_align: Clutter.ActorAlign.CENTER});
                     b.connect('clicked', cb);
                     confirmar.add_child(b);
                 };
@@ -999,12 +1019,12 @@ class UsageIndicator extends PanelMenu.Button {
         filas[origen].opacity = 128;
         const marcar = () => filas.forEach((fila, i) => {
             const util = destino !== origen && destino !== origen + 1;
-            fila.remove_style_class_name('ai-uso-drop-before');
-            fila.remove_style_class_name('ai-uso-drop-after');
+            fila.remove_style_class_name('luse-drop-before');
+            fila.remove_style_class_name('luse-drop-after');
             if (util && destino === i)
-                fila.add_style_class_name('ai-uso-drop-before');
+                fila.add_style_class_name('luse-drop-before');
             if (util && destino === filas.length && i === filas.length - 1)
-                fila.add_style_class_name('ai-uso-drop-after');
+                fila.add_style_class_name('luse-drop-after');
         });
         const mover = asa.connect('motion-event', (_actor, event) => {
             const [, y] = event.get_coords();
@@ -1026,12 +1046,12 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _cuentaAccion(bandera, valor) {
-        this._aiUso([bandera, valor], data => {
+        this._luse([bandera, valor], data => {
             if (data?.ok === false && data.mensaje)
                 Main.notify(T.cabecera, data.mensaje);
             this._loadCuentas();
             this.refresh(!['--editar-cuentas', '--ordenar-cuentas'].includes(bandera));
-            this._aiUso(['--renovar-estado'], estado => {
+            this._luse(['--renovar-estado'], estado => {
                 this._renovar = estado;
                 this._syncRenovar();
             });
@@ -1064,8 +1084,8 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createSwitchRow({gicon = null, iconName = null, title, subtitle, accessibleName, onClick}) {
-        const item = this._createStaticItem('ai-uso-close-go-item');
-        const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-close-go'});
+        const item = this._createStaticItem('luse-close-go-item');
+        const row = new St.BoxLayout({x_expand: true, style_class: 'luse-close-go'});
         const iconSlot = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
         });
@@ -1085,16 +1105,16 @@ class UsageIndicator extends PanelMenu.Button {
             vertical: true,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-identity',
+            style_class: 'luse-identity',
         });
         identity.add_child(new St.Label({
             text: title,
-            style_class: 'ai-uso-close-go-title',
+            style_class: 'luse-close-go-title',
         }));
         const subtitleLabel = new St.Label({
             text: subtitle,
             x_expand: true,
-            style_class: 'ai-uso-close-go-subtitle',
+            style_class: 'luse-close-go-subtitle',
         });
         subtitleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         subtitleLabel.opacity = 178;
@@ -1107,7 +1127,7 @@ class UsageIndicator extends PanelMenu.Button {
             reactive: true,
             accessible_name: accessibleName,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-switch-button',
+            style_class: 'luse-switch-button',
             child: toggle,
         });
         this._connect(button, 'clicked', onClick);
@@ -1148,16 +1168,16 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createResources() {
-        this._resourcesItem = this._createStaticItem('ai-uso-resources-item');
-        const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-resources'});
+        this._resourcesItem = this._createStaticItem('luse-resources-item');
+        const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-resources'});
         const createRow = (name, values) => {
-            const row = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-resource-row'});
-            const label = new St.Label({text: name, x_expand: true, style_class: 'ai-uso-data ai-uso-data-name'});
+            const row = new St.BoxLayout({x_expand: true, style_class: 'luse-resource-row'});
+            const label = new St.Label({text: name, x_expand: true, style_class: 'luse-data luse-data-name'});
             label.opacity = 178;
             row.add_child(label);
             const cells = {};
             for (const metric of ['cpu', 'ram', 'gpu']) {
-                cells[metric] = new St.Label({text: values?.[metric] ?? '–', style_class: `ai-uso-data ai-uso-data-${metric}`});
+                cells[metric] = new St.Label({text: values?.[metric] ?? '–', style_class: `luse-data luse-data-${metric}`});
                 if (values)
                     cells[metric].opacity = 153;
                 row.add_child(cells[metric]);
@@ -1172,9 +1192,9 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createSettings() {
-        const item = this._createStaticItem('ai-uso-settings-item');
-        const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-settings'});
-        this._pages = [0, 1, 2].map(() => new St.BoxLayout({vertical: true, x_expand: true, style_class: 'ai-uso-tab-page'}));
+        const item = this._createStaticItem('luse-settings-item');
+        const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-settings'});
+        this._pages = [0, 1, 2].map(() => new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-tab-page'}));
         const [general, fresh, alerts] = this._pages;
         let destino = general;
         this._tabSegment = this._createSegmented([T.general, T.autoInicio, T.avisos], index => this._showTab(index), true);
@@ -1182,12 +1202,12 @@ class UsageIndicator extends PanelMenu.Button {
         for (const page of this._pages)
             box.add_child(page);
         const section = text => {
-            const label = new St.Label({text, style_class: 'ai-uso-section'});
+            const label = new St.Label({text, style_class: 'luse-section'});
             label.opacity = 153;
             destino.add_child(label);
         };
         const row = (text, ...children) => {
-            const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+            const line = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
             line.add_child(new St.Label({text, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
             for (const child of children)
                 line.add_child(child);
@@ -1202,14 +1222,14 @@ class UsageIndicator extends PanelMenu.Button {
                 reactive: true,
                 accessible_name: title,
                 y_align: Clutter.ActorAlign.CENTER,
-                style_class: 'ai-uso-switch-button',
+                style_class: 'luse-switch-button',
                 child: toggle,
             });
             this._connect(button, 'clicked', onClick);
-            const line = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+            const line = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
             const identity = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
             identity.add_child(new St.Label({text: title}));
-            const status = new St.Label({style_class: 'ai-uso-note'});
+            const status = new St.Label({style_class: 'luse-note'});
             status.opacity = 178;
             identity.add_child(status);
             line.add_child(identity);
@@ -1221,10 +1241,10 @@ class UsageIndicator extends PanelMenu.Button {
         section(T.cuentasTitulo);
         this._accountsBox = new St.BoxLayout({vertical: true, x_expand: true});
         destino.add_child(this._accountsBox);
-        const agregar = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        const agregar = new St.BoxLayout({style_class: 'luse-chips'});
         for (const servicio of ['Claude', 'Codex']) {
             const chip = this._createChip(`+ ${servicio}`, () => this._cuentaAccion('--agregar-cuenta', servicio));
-            chip.add_style_class_name('ai-uso-chip-wide');
+            chip.add_style_class_name('luse-chip-wide');
             agregar.add_child(chip);
         }
         row(T.anadirCuenta, agregar);
@@ -1245,14 +1265,14 @@ class UsageIndicator extends PanelMenu.Button {
         row(T.mostrar, this._usageSegment.actor);
         row(T.panel, this._layoutSegment.actor);
         this._metricChips = {};
-        const metrics = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        const metrics = new St.BoxLayout({style_class: 'luse-chips'});
         for (const metric of Object.keys(this._metrics)) {
             const chip = this._createChip(metric.toUpperCase(), () => {
                 this._metrics[metric] = !this._metrics[metric];
                 this._savePreferences();
                 this._syncResources();
             });
-            chip.add_style_class_name('ai-uso-chip-wide');
+            chip.add_style_class_name('luse-chip-wide');
             this._metricChips[metric] = chip;
             metrics.add_child(chip);
         }
@@ -1260,12 +1280,12 @@ class UsageIndicator extends PanelMenu.Button {
 
         destino = fresh;
         this._renovarTab = switchRow(T.autoInicio, () => this._cambiarRenovar({activo: this._renovar.activo !== true}));
-        const explanation = new St.Label({text: T.autoInicioExplicacion, x_expand: true, style_class: 'ai-uso-note'});
+        const explanation = new St.Label({text: T.autoInicioExplicacion, x_expand: true, style_class: 'luse-note'});
         explanation.clutter_text.line_wrap = true;
         explanation.opacity = 178;
         destino.add_child(explanation);
 
-        this._accountChipsBox = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        this._accountChipsBox = new St.BoxLayout({style_class: 'luse-chips'});
         row(T.cuentas, this._accountChipsBox);
 
         this._fromStepper = this._createStepper(-1, 1, delta => {
@@ -1283,7 +1303,7 @@ class UsageIndicator extends PanelMenu.Button {
         row(T.hasta, this._untilStepper.actor);
 
         this._dayChips = [];
-        const days = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        const days = new St.BoxLayout({style_class: 'luse-chips'});
         for (const [index, letter] of T.letrasDias.entries()) {
             const chip = this._createChip(letter, () => {
                 const dias = (this._renovar.dias ?? []).filter(day => day !== index);
@@ -1296,10 +1316,10 @@ class UsageIndicator extends PanelMenu.Button {
         }
         row(T.dias, days);
 
-        this._previewLabel = new St.Label({x_expand: true, style_class: 'ai-uso-note ai-uso-data'});
+        this._previewLabel = new St.Label({x_expand: true, style_class: 'luse-note luse-data'});
         this._previewLabel.clutter_text.line_wrap = true;
         this._previewLabel.opacity = 178;
-        this._historyLabel = new St.Label({x_expand: true, style_class: 'ai-uso-note'});
+        this._historyLabel = new St.Label({x_expand: true, style_class: 'luse-note'});
         this._historyLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._historyLabel.opacity = 178;
         destino.add_child(this._previewLabel);
@@ -1311,27 +1331,38 @@ class UsageIndicator extends PanelMenu.Button {
         this._avisosSwitch = avisos.toggle;
 
         this._avisosBox = new St.BoxLayout({vertical: true, x_expand: true});
-        this._temaLabel = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-data ai-uso-tema'});
+        this._temaLabel = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'luse-data luse-tema'});
         this._temaLabel.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
         const copiar = this._createIconButton('edit-copy-symbolic', T.copiar, () => {
             St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this._avisos.tema ?? '');
             this._mostrarPrueba(T.copiado);
         });
-        const probar = this._createChip(T.probar, () => this._aiUso(['--avisos-probar'], data =>
+        const probar = this._createChip(T.probar, () => this._luse(['--avisos-probar'], data =>
             this._mostrarPrueba(data.ok ? T.enviado : T.noEnviado)));
-        probar.add_style_class_name('ai-uso-chip-wide');
-        const temaFila = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        probar.add_style_class_name('luse-chip-wide');
+        this._qrChip = this._createChip('QR', () => {
+            this._qrBox.visible = !this._qrBox.visible;
+            this._setChip(this._qrChip, this._qrBox.visible);
+            this._avisosNota.text = this._qrBox.visible ? T.avisosQr : T.avisosAyuda;
+        });
+        const temaFila = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
         temaFila.add_child(new St.Label({text: T.tema, y_align: Clutter.ActorAlign.CENTER}));
         temaFila.add_child(this._temaLabel);
         temaFila.add_child(copiar);
+        temaFila.add_child(this._qrChip);
         temaFila.add_child(probar);
         this._avisosBox.add_child(temaFila);
-        this._avisosNota = new St.Label({text: T.avisosAyuda, x_expand: true, style_class: 'ai-uso-note'});
+        this._qrBox = new St.BoxLayout({vertical: true, x_expand: true, visible: false, style_class: 'luse-qr-box'});
+        this._qrArea = new St.DrawingArea({x_align: Clutter.ActorAlign.CENTER, style_class: 'luse-qr'});
+        this._connect(this._qrArea, 'repaint', area => this._drawQr(area));
+        this._qrBox.add_child(this._qrArea);
+        this._avisosBox.add_child(this._qrBox);
+        this._avisosNota = new St.Label({text: T.avisosAyuda, x_expand: true, style_class: 'luse-note'});
         this._avisosNota.clutter_text.line_wrap = true;
         this._avisosNota.opacity = 178;
         this._avisosBox.add_child(this._avisosNota);
         this._umbralChips = {};
-        const umbrales = new St.BoxLayout({style_class: 'ai-uso-chips'});
+        const umbrales = new St.BoxLayout({style_class: 'luse-chips'});
         for (const umbral of UMBRALES) {
             const chip = this._createChip(String(umbral), () => {
                 const actuales = (this._avisos.umbrales ?? []).filter(u => u !== umbral);
@@ -1342,25 +1373,25 @@ class UsageIndicator extends PanelMenu.Button {
             this._umbralChips[umbral] = chip;
             umbrales.add_child(chip);
         }
-        const umbralFila = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        const umbralFila = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
         umbralFila.add_child(new St.Label({text: T.avisarAl, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         umbralFila.add_child(umbrales);
         this._avisosBox.add_child(umbralFila);
         this._eventChips = {};
-        const eventos = new St.BoxLayout({vertical: true, style_class: 'ai-uso-chips'});
+        const eventos = new St.BoxLayout({vertical: true, style_class: 'luse-chips'});
         for (const grupo of [EVENTOS.slice(0, 3), EVENTOS.slice(3)]) {
-            const fila = new St.BoxLayout({style_class: 'ai-uso-chips', x_align: Clutter.ActorAlign.END});
+            const fila = new St.BoxLayout({style_class: 'luse-chips', x_align: Clutter.ActorAlign.END});
             for (const evento of grupo) {
                 const chip = this._createChip(T.eventos[evento], () => this._cambiarAvisos({
                     eventos: {...this._avisos.eventos, [evento]: this._avisos.eventos?.[evento] === false},
                 }));
-                chip.add_style_class_name('ai-uso-chip-wide');
+                chip.add_style_class_name('luse-chip-wide');
                 this._eventChips[evento] = chip;
                 fila.add_child(chip);
             }
             eventos.add_child(fila);
         }
-        const eventoFila = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
+        const eventoFila = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
         eventoFila.add_child(new St.Label({text: T.avisarDe, x_expand: true, y_align: Clutter.ActorAlign.START}));
         eventoFila.add_child(eventos);
         this._avisosBox.add_child(eventoFila);
@@ -1368,8 +1399,8 @@ class UsageIndicator extends PanelMenu.Button {
 
         destino = general;
         section(T.restablecer);
-        const reset = new St.BoxLayout({x_expand: true, style_class: 'ai-uso-setting-row'});
-        this._resetHelp = new St.Label({text: T.restablecerAyuda, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'ai-uso-note'});
+        const reset = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
+        this._resetHelp = new St.Label({text: T.restablecerAyuda, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'luse-note'});
         this._resetHelp.clutter_text.line_wrap = true;
         this._resetHelp.opacity = 178;
         this._resetButton = new St.Button({
@@ -1377,7 +1408,7 @@ class UsageIndicator extends PanelMenu.Button {
             can_focus: true,
             reactive: true,
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-chip ai-uso-chip-wide',
+            style_class: 'luse-chip luse-chip-wide',
         });
         this._connect(this._resetButton, 'clicked', () => this._pressReset());
         reset.add_child(this._resetHelp);
@@ -1390,9 +1421,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._resetConfirm = confirm;
         this._resetButton.label = confirm ? T.confirmar : T.restablecer;
         this._resetHelp.text = confirm ? T.restablecerAviso : T.restablecerAyuda;
-        this._resetButton.remove_style_class_name('ai-uso-reset-confirm');
+        this._resetButton.remove_style_class_name('luse-reset-confirm');
         if (confirm)
-            this._resetButton.add_style_class_name('ai-uso-reset-confirm');
+            this._resetButton.add_style_class_name('luse-reset-confirm');
         if (this._resetTimeoutId) {
             GLib.Source.remove(this._resetTimeoutId);
             this._resetTimeoutId = 0;
@@ -1422,7 +1453,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._syncSegments();
         this._syncResources();
         this.updateDisplay();
-        this._aiUso(['--restablecer'], data => {
+        this._luse(['--restablecer'], data => {
             this._renovar = data;
             this._syncRenovar();
             this.refresh(true);
@@ -1435,19 +1466,19 @@ class UsageIndicator extends PanelMenu.Button {
             label,
             can_focus: true,
             reactive: true,
-            style_class: 'ai-uso-chip',
+            style_class: 'luse-chip',
         });
         this._connect(chip, 'clicked', callback);
         return chip;
     }
 
     _createStepper(less, more, callback) {
-        const actor = new St.BoxLayout({style_class: 'ai-uso-stepper'});
+        const actor = new St.BoxLayout({style_class: 'luse-stepper'});
         const minus = this._createIconButton('list-remove-symbolic', T.restar, () => callback(less));
         const value = new St.Label({
             text: '–',
             y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'ai-uso-stepper-value ai-uso-data',
+            style_class: 'luse-stepper-value luse-data',
         });
         const plus = this._createIconButton('list-add-symbolic', T.sumar, () => callback(more));
         actor.add_child(minus);
@@ -1497,9 +1528,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._renovarTab.status.text = this._renovarSubtitle.text = !activo ? T.autoInicioResumen
             : renovar.proximo ? T.proximo(formatWhen(renovar.proximo)) : T.sinPendientes;
         this._renovarButton.accessible_name = activo ? T.desactivarAutoInicio : T.activarAutoInicio;
-        this._renovarIcon.remove_style_class_name('ai-uso-accent');
+        this._renovarIcon.remove_style_class_name('luse-accent');
         if (activo)
-            this._renovarIcon.add_style_class_name('ai-uso-accent');
+            this._renovarIcon.add_style_class_name('luse-accent');
 
         this._accountChipsBox.destroy_all_children();
         for (const name of renovar.disponibles ?? []) {
@@ -1508,7 +1539,7 @@ class UsageIndicator extends PanelMenu.Button {
                 cuentas[name] = cuentas[name] !== true;
                 this._cambiarRenovar({cuentas});
             });
-            chip.add_style_class_name('ai-uso-chip-wide');
+            chip.add_style_class_name('luse-chip-wide');
             this._setChip(chip, renovar.cuentas?.[name] === true);
             this._accountChipsBox.add_child(chip);
         }
@@ -1535,18 +1566,18 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _setChip(chip, active) {
-        chip.remove_style_class_name('ai-uso-chip-active');
+        chip.remove_style_class_name('luse-chip-active');
         if (active)
-            chip.add_style_class_name('ai-uso-chip-active');
+            chip.add_style_class_name('luse-chip-active');
     }
 
-    _aiUso(args, callback) {
+    _luse(args, callback) {
         if (this._stopped)
             return;
         let process;
         try {
             process = Gio.Subprocess.new(
-                [GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'ai-uso']), ...args],
+                [GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'luse']), ...args],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
             );
         } catch (error) {
@@ -1558,7 +1589,7 @@ class UsageIndicator extends PanelMenu.Button {
             try {
                 const [, stdout, stderr] = source.communicate_utf8_finish(result);
                 if (!source.get_successful())
-                    throw new Error(stderr.trim() || T.procesoTermino('ai-uso', source.get_exit_status()));
+                    throw new Error(stderr.trim() || T.procesoTermino('luse', source.get_exit_status()));
                 if (!this._stopped)
                     callback(JSON.parse(stdout));
             } catch (error) {
@@ -1572,15 +1603,15 @@ class UsageIndicator extends PanelMenu.Button {
 
     _loadExtras() {
         this._loadCuentas();
-        this._aiUso(['--renovar-estado'], data => {
+        this._luse(['--renovar-estado'], data => {
             this._renovar = data;
             this._syncRenovar();
         });
-        this._aiUso(['--recursos'], data => {
+        this._luse(['--recursos'], data => {
             this._propio = data;
             this._syncResources();
         });
-        this._aiUso(['--avisos-estado'], data => {
+        this._luse(['--avisos-estado'], data => {
             this._avisos = data;
             this._syncAvisos();
         });
@@ -1593,6 +1624,8 @@ class UsageIndicator extends PanelMenu.Button {
         this._avisosSwitch.state = activo;
         this._avisosBox.visible = activo && Boolean(this._avisos.tema);
         this._temaLabel.text = this._avisos.tema ?? '';
+        this._qrChip.visible = (this._avisos.qr ?? []).length > 0;
+        this._qrArea.queue_repaint();
         for (const [umbral, chip] of Object.entries(this._umbralChips))
             this._setChip(chip, (this._avisos.umbrales ?? []).includes(Number(umbral)));
         for (const [evento, chip] of Object.entries(this._eventChips))
@@ -1602,7 +1635,7 @@ class UsageIndicator extends PanelMenu.Button {
     _cambiarAvisos(cambios) {
         this._avisos = {...this._avisos, ...cambios};
         this._syncAvisos();
-        this._aiUso(['--avisos-config', JSON.stringify(cambios)], data => {
+        this._luse(['--avisos-config', JSON.stringify(cambios)], data => {
             this._avisos = data;
             this._syncAvisos();
         });
@@ -1614,7 +1647,7 @@ class UsageIndicator extends PanelMenu.Button {
             GLib.Source.remove(this._pruebaTimeoutId);
         this._pruebaTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
             this._pruebaTimeoutId = 0;
-            this._avisosNota.text = T.avisosAyuda;
+            this._avisosNota.text = this._qrBox.visible ? T.avisosQr : T.avisosAyuda;
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -1622,7 +1655,7 @@ class UsageIndicator extends PanelMenu.Button {
     _cambiarRenovar(cambios) {
         this._renovar = {...this._renovar, ...cambios};
         this._syncRenovar();
-        this._aiUso(['--renovar-config', JSON.stringify(cambios)], data => {
+        this._luse(['--renovar-config', JSON.stringify(cambios)], data => {
             this._renovar = data;
             this._syncRenovar();
         });
@@ -1630,7 +1663,7 @@ class UsageIndicator extends PanelMenu.Button {
             GLib.Source.remove(this._renovarTimeoutId);
         this._renovarTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
             this._renovarTimeoutId = 0;
-            this._aiUso(['--renovar-estado'], data => {
+            this._luse(['--renovar-estado'], data => {
                 this._renovar = data;
                 this._syncRenovar();
             });
@@ -1756,11 +1789,11 @@ class UsageIndicator extends PanelMenu.Button {
     _createSegmented(labels, callback, expand = false) {
         const actor = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
-            style_class: 'ai-uso-segmented',
+            style_class: 'luse-segmented',
             x_expand: expand,
         });
         const background = new St.DrawingArea({x_expand: true, y_expand: true});
-        const buttons = new St.BoxLayout({style_class: 'ai-uso-segmented-buttons', x_expand: expand});
+        const buttons = new St.BoxLayout({style_class: 'luse-segmented-buttons', x_expand: expand});
         const segment = {actor, buttons: []};
         this._connect(background, 'repaint', area => this._drawTrack(area));
         for (const [index, label] of labels.entries()) {
@@ -1769,7 +1802,7 @@ class UsageIndicator extends PanelMenu.Button {
                 can_focus: true,
                 reactive: true,
                 x_expand: expand,
-                style_class: 'ai-uso-segment-button',
+                style_class: 'luse-segment-button',
             });
             this._connect(button, 'clicked', () => callback(index));
             buttons.add_child(button);
@@ -1812,7 +1845,7 @@ class UsageIndicator extends PanelMenu.Button {
         for (const [index, button] of segment.buttons.entries()) {
             const isActive = index === active;
             button.set_style_class_name(
-                `ai-uso-segment-button ${isActive ? 'ai-uso-segment-button-active' : 'ai-uso-segment-button-inactive'}`
+                `luse-segment-button ${isActive ? 'luse-segment-button-active' : 'luse-segment-button-inactive'}`
             );
             button.set_style(isActive && this._menuBackground
                 ? `background-color: ${this._menuBackground};`
@@ -1828,10 +1861,10 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _setPanelNumberTone(actor, value) {
-        actor.remove_style_class_name('ai-uso-warning');
-        actor.remove_style_class_name('ai-uso-critical');
+        actor.remove_style_class_name('luse-warning');
+        actor.remove_style_class_name('luse-critical');
         if (typeof value === 'number' && Number.isFinite(value) && value >= 80)
-            actor.add_style_class_name(value >= 95 ? 'ai-uso-critical' : 'ai-uso-warning');
+            actor.add_style_class_name(value >= 95 ? 'luse-critical' : 'luse-warning');
     }
 
     _setData(data) {
@@ -1888,9 +1921,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._closeGoButton.accessible_name = active
             ? T.desactivarCloseGo
             : T.activarCloseGo;
-        this._closeGoMenuIcon.remove_style_class_name('ai-uso-accent');
+        this._closeGoMenuIcon.remove_style_class_name('luse-accent');
         if (active)
-            this._closeGoMenuIcon.add_style_class_name('ai-uso-accent');
+            this._closeGoMenuIcon.add_style_class_name('luse-accent');
     }
 
     _setCloseGoBusy(busy) {
@@ -2101,7 +2134,7 @@ class UsageIndicator extends PanelMenu.Button {
         }
         this._setRefreshing(true);
         const executable = GLib.build_filenamev([
-            GLib.get_home_dir(), '.local', 'bin', 'ai-uso',
+            GLib.get_home_dir(), '.local', 'bin', 'luse',
         ]);
         const argumentsList = [executable, '--json'];
         if (force)
@@ -2120,7 +2153,7 @@ class UsageIndicator extends PanelMenu.Button {
             try {
                 const [, stdout, stderr] = source.communicate_utf8_finish(result);
                 if (!source.get_successful())
-                    throw new Error(stderr.trim() || T.procesoTermino('ai-uso', source.get_exit_status()));
+                    throw new Error(stderr.trim() || T.procesoTermino('luse', source.get_exit_status()));
                 const data = JSON.parse(stdout);
                 if (!this._stopped) {
                     this._setData(data);
@@ -2190,7 +2223,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 });
 
-export default class AiUsoExtension extends Extension {
+export default class LuseExtension extends Extension {
     enable() {
         this._indicator = new UsageIndicator();
         Main.panel.addToStatusArea(this.uuid, this._indicator);

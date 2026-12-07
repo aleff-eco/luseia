@@ -96,7 +96,7 @@ fn get(url: &str, cabeceras: &[(&str, String)]) -> Result<Value, Fallo> {
         .http_status_as_error(false)
         .build()
         .into();
-    let mut req = agente.get(url).header("User-Agent", "ai-uso/1");
+    let mut req = agente.get(url).header("User-Agent", "luse/1");
     for (k, v) in cabeceras {
         req = req.header(*k, v.as_str());
     }

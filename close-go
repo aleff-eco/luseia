@@ -90,7 +90,7 @@ bateria() {
 }
 
 avisar() {
-  [ -x "${YO%/*}/ai-uso" ] && "${YO%/*}/ai-uso" --avisar "$1" >/dev/null 2>&1 &
+  [ -x "${YO%/*}/luse" ] && "${YO%/*}/luse" --avisar "$1" >/dev/null 2>&1 &
 }
 
 case "${1:-estado}" in

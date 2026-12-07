@@ -37,7 +37,7 @@ const ETIQUETAS_EN = {
     restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
     servicios: 'Accounts', anadirCuenta: 'Add account', panel: 'Tray', numero: 'Number', circulo: 'Circle',
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
-    notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
+    notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', notaQr: 'Scan it with your phone camera to open the topic and subscribe in ntfy.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
 };
 const EVENTOS = es
     ? [['estado', 'Cambios'], ['fresh', 'Inicios'], ['fallo', 'Fallos'], ['uso', 'Uso'], ['listo', 'Listo'], ['sesion', 'Sesión']]
@@ -317,6 +317,11 @@ function pintarAvisos() {
     $('icono-avisos').classList.toggle('activo', Boolean(avisos.activo));
     $('avisos-detalle').hidden = !avisos.activo;
     $('tema').textContent = avisos.tema || '';
+    const filas = avisos.qr || [], lado = filas.length + 4;
+    $('ver-qr').hidden = !filas.length;
+    $('qr-svg').setAttribute('viewBox', `0 0 ${lado} ${lado}`);
+    $('qr-svg').innerHTML = `<rect width="${lado}" height="${lado}" fill="#fff"/><path fill="#000" d="${
+        filas.flatMap((fila, y) => [...fila].map((c, x) => c === '1' ? `M${x + 2} ${y + 2}h1v1h-1z` : '')).join('')}"/>`;
     $('umbrales').replaceChildren(...[75, 80, 90, 95, 100].map(nivel => {
         const chip = elemento('button', 'chip', String(nivel));
         chip.setAttribute('aria-pressed', String((avisos.umbrales || []).includes(nivel)));
@@ -750,6 +755,13 @@ async function iniciar() {
         await navigator.clipboard.writeText(estado.avisos.tema || '');
         $('copiar-tema').textContent = TEXTOS.copiado;
         setTimeout(() => $('copiar-tema').textContent = TEXTOS.copiar, 1500);
+    };
+    $('ver-qr').onclick = () => {
+        const abrir = $('qr-tema').hidden;
+        $('qr-tema').hidden = !abrir;
+        $('ver-qr').setAttribute('aria-expanded', String(abrir));
+        document.querySelector('[data-t="notaNtfy"]').hidden = abrir;
+        ajustarAlto();
     };
     $('probar-avisos').onclick = async () => {
         $('probar-avisos').disabled = true;

@@ -75,7 +75,7 @@ pub fn iniciar_sesion(id: &str, cfg: &Config) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub fn iniciar_sesion(_id: &str, _cfg: &Config) -> Result<(), String> {
-    Err("en Linux el inicio de sesión lo abre ai-uso".into())
+    Err("en Linux el inicio de sesión lo abre luse".into())
 }
 
 pub const INSTALAR: [(&str, &str); 2] = [

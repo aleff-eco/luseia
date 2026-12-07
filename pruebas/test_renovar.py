@@ -4,8 +4,8 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-cargador = SourceFileLoader("ai_uso", os.path.join(RAIZ, "ai-uso"))
-ai = module_from_spec(spec_from_loader("ai_uso", cargador))
+cargador = SourceFileLoader("luse", os.path.join(RAIZ, "luse"))
+ai = module_from_spec(spec_from_loader("luse", cargador))
 cargador.exec_module(ai)
 CASOS = json.load(open(os.path.join(RAIZ, "pruebas", "casos-renovar.json")))
 
