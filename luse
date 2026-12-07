@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-import base64, fcntl, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import base64, fcntl, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, textwrap, threading, time, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
 HOME = os.path.expanduser("~")
 CACHE = os.path.join(HOME, ".cache", "luse", "uso.json")
 LOCAL = os.path.join(HOME, ".cache", "luse", "claude-code.json")
-INTERVALO, INTERVALO_FORZADO, LOCAL_VIGENTE, VIEJO = 300, 60, 600, 900
+INTERVALO, INTERVALO_FORZADO, LOCAL_VIGENTE, VIEJO, HORA = 300, 60, 600, 900, 3600
 CARPETA = {"Claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"),
            "Codex": os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")}
 VARIABLE = {"Claude": "CLAUDE_CONFIG_DIR", "Codex": "CODEX_HOME"}
@@ -73,12 +73,31 @@ def get(url, headers):
 
 def claude(c):
     o = leer(auth(c), "claudeAiOauth")
-    d = get("https://api.anthropic.com/api/oauth/usage",
-            {"Authorization": f"Bearer {o['accessToken']}", "anthropic-beta": "oauth-2025-04-20"})
+    d = get("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1",
+            {"Authorization": f"Bearer {o['accessToken']}", "anthropic-beta": "oauth-2025-04-20",
+             "User-Agent": f"claude-cli/{version_claude()} (external, cli)"})
     s, w = d.get("five_hour") or {}, d.get("seven_day") or {}
     return {"sesion": s.get("utilization"), "semana": w.get("utilization"),
             "reinicio": iso(s["resets_at"]) if s.get("resets_at") else None,
-            "reinicio_semana": iso(w["resets_at"]) if w.get("resets_at") else None}
+            "reinicio_semana": iso(w["resets_at"]) if w.get("resets_at") else None,
+            **reinicios_claude(d.get("cedar_ember"))}
+
+
+def version_claude():
+    try:
+        vs = [v for v in os.listdir(os.path.join(HOME, ".local", "share", "claude", "versions"))
+              if re.fullmatch(r"\d+(\.\d+)+", v)]
+    except OSError:
+        vs = []
+    return max(vs, key=lambda v: tuple(map(int, v.split("."))), default="2.1.337")
+
+
+def reinicios_claude(ce):
+    if not isinstance(ce, dict) or ce.get("ineligible_reason") == "cli_version":
+        return {}
+    g = [x for x in ce.get("grants") or [] if x.get("resets_left") and not x.get("paused")]
+    return {"reinicios": sum(x["resets_left"] for x in g),
+            "reinicios_vence": min((iso(x["ends_at"]) for x in g if x.get("ends_at")), default=None)}
 
 
 def codex(c):
@@ -86,11 +105,22 @@ def codex(c):
     h = {"Authorization": f"Bearer {t['access_token']}"}
     if t.get("account_id"):
         h["ChatGPT-Account-Id"] = t["account_id"]
-    rl = get("https://chatgpt.com/backend-api/wham/usage", h).get("rate_limit") or {}
+    r = get("https://chatgpt.com/backend-api/wham/usage", h)
+    rl = r.get("rate_limit") or {}
     s, w = rl.get("primary_window") or {}, rl.get("secondary_window") or {}
+    n = (r.get("rate_limit_reset_credits") or {}).get("available_count")
+    vence = None
+    if n:
+        try:
+            cr = get("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", h).get("credits") or []
+            vence = min((iso(x["expires_at"]) for x in cr if x.get("status") == "available" and x.get("expires_at")),
+                        default=None)
+        except Exception:
+            pass
     return {"sesion": s.get("used_percent"), "semana": w.get("used_percent"),
             "reinicio": s.get("reset_at") or s.get("resets_at"),
-            "reinicio_semana": w.get("reset_at") or w.get("resets_at")}
+            "reinicio_semana": w.get("reset_at") or w.get("resets_at"),
+            "reinicios": n, "reinicios_vence": vence}
 
 
 def segundos(t):
@@ -155,6 +185,8 @@ def vencidas(d, ahora):
     for k, r in (("sesion", "reinicio"), ("semana", "reinicio_semana")):
         if d.get(r) and d[r] <= ahora:
             d[k], d[r] = 0, None
+    if d.get("reinicios_vence") and d["reinicios_vence"] <= ahora:
+        d["reinicios"], d["reinicios_vence"] = None, None
     return d
 
 
@@ -435,7 +467,10 @@ def intercambiar(a, b):
 def usar_cuenta(cid):
     c = cuenta(cid)
     base = next((x for x in lista_cuentas() if c and x["servicio"] == c["servicio"] and predeterminada(x)), None)
-    if not c or not base or c["id"] == base["id"]:
+    if c and not base:
+        base = {"id": None, "servicio": c["servicio"], "dir": CARPETA[c["servicio"]]}
+        os.makedirs(base["dir"], mode=0o700, exist_ok=True)
+    if not c or c["id"] == base["id"]:
         return {"ok": False, "mensaje": tx("Esa cuenta ya es la principal", "That account is already the main one")}
     if en_uso(c["servicio"]):
         return {"ok": False, "mensaje": tx(f"Cierra {c['servicio']} antes de cambiar de cuenta",
@@ -453,6 +488,14 @@ def usar_cuenta(cid):
                 d["oauthAccount"] = o
             guardar(r, d)
     lista = lista_cuentas()
+    if base["id"] is None:
+        guardar(CUENTAS, [{**{k: v for k, v in x.items() if k != "creada"}, "id": c["servicio"], "dir": base["dir"]}
+                          if x["id"] == c["id"] else x for x in lista if x["id"] != c["servicio"]])
+        cfg = olvidar(c["id"])
+        if c["id"] in (cfg.get("cuentas") or {}):
+            cfg["cuentas"][c["servicio"]] = cfg["cuentas"].pop(c["id"])
+            guardar(RENOVAR, cfg)
+        return {"ok": True, "cuentas": cuentas_info()}
     por_id, otra, campos = {x["id"]: x for x in lista}, {base["id"]: c["id"], c["id"]: base["id"]}, ("activa", "alias", "barra")
     guardar(CUENTAS, [{**{k: v for k, v in x.items() if k not in campos},
                        **{k: v for k, v in por_id[otra[x["id"]]].items() if k in campos}}
@@ -934,7 +977,7 @@ def comando_avisos(args):
     if e["enlace"]:
         print(("Tema: " if es else "Topic: ") + e["tema"])
         if e["activo"] and sys.stdout.isatty():
-            print(tx("Escanéalo con tu celular para abrir el tema en ntfy:", "Scan it with your phone to open the topic in ntfy:"))
+            print(tx("Escanéalo para ver el tema en el celular. Luego, en la app ntfy, toca + y suscríbete a ese tema:", "Scan to view the topic on your phone. Then, in ntfy, tap + and subscribe to that topic:"))
             print(qr_texto(e["enlace"]))
         print(e["enlace"])
     print(("Umbrales: " if es else "Thresholds: ") + ", ".join(f"{u}%" for u in e["umbrales"]))
@@ -1384,22 +1427,85 @@ def escuchar_codigo(cfg, tema, fd, listo):
             listo.wait(3)
 
 
-def con_qr(cmd, env, relevo=False):
+ANSI = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]")
+CODIGO_DISPOSITIVO = re.compile(rb"\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b")
+AVISO_CODEX = re.compile(rb"[^\n]*Continue only if[^\n]*\n?")
+
+
+def pantalla_login(servicio, enlace, grafico, codigo=None, relevo=None):
+    ancho = min(shutil.get_terminal_size((80, 24)).columns - 2, 78)
+    negrita = lambda t: f"\x1b[1m{t}\x1b[0m"
+    parrafo = lambda t, sangria="": "\n".join(textwrap.wrap(t, ancho, initial_indent=sangria, subsequent_indent=sangria))
+    qr = lambda u: "\n" + "\n".join("  " + linea for linea in qr_texto(u).split("\n"))
+    lineas = ["", negrita(tx(f"Iniciar sesión en {servicio}", f"Sign in to {servicio}")), ""]
+    if grafico:
+        lineas.append(parrafo(tx("Abriremos tu navegador. Si no se abre, usa el enlace o inicia sesión desde el "
+                                 "celular con el QR.", "We'll open your browser. If it doesn't open, use the link "
+                                 "or sign in from your phone with the QR code.")))
+    else:
+        lineas.append(parrafo(tx("Abre el enlace o inicia sesión desde el celular con el QR.",
+                                 "Open the link or sign in from your phone with the QR code.")))
+    lineas += ["", f"  {enlace}"]
+    if codigo:
+        lineas.append(tx(f"  Código: {negrita(codigo)} · caduca en 15 minutos",
+                         f"  Code: {negrita(codigo)} · expires in 15 minutes"))
+    if relevo:
+        lineas += ["", negrita(tx("1. Inicia sesión", "1. Sign in")),
+                   parrafo(tx("Escanéalo y entra con tu cuenta de Claude.", "Scan it and sign in with your Claude "
+                              "account.")), qr(enlace),
+                   "", negrita(tx("2. Envía el código", "2. Send the code")),
+                   parrafo(tx("Al terminar, Claude te muestra un código. Cópialo, escanea este QR y envíalo: llega "
+                              "solo a esta terminal, sin escribirlo.", "When you finish, Claude shows you a code. Copy "
+                              "it, scan this QR code and send it: it reaches this terminal on its own, with no "
+                              "typing.")), qr(relevo)]
+        seguridad = [tx("El código es de un solo uso: activa esta sesión, caduca en minutos y no sirve sin la llave "
+                        "que se queda en este equipo.", "The code is single-use: it activates this session, expires "
+                        "in minutes and is useless without the key that stays on this computer."),
+                     tx("El canal para enviarlo es nuevo y aleatorio, y se descarta al terminar.",
+                        "The channel used to send it is new and random, and is discarded when you finish.")]
+    else:
+        lineas += ["", negrita(tx("Desde el celular", "From your phone")),
+                   parrafo(tx("Escanéalo, entra con tu cuenta y escribe el código. La sesión llega sola a esta "
+                              "terminal.", "Scan it, sign in with your account and enter the code. The session "
+                              "reaches this terminal on its own.")), qr(enlace)]
+        seguridad = [tx("El código solo sirve una vez y caduca en 15 minutos. Úsalo solo si iniciaste este acceso tú.",
+                        "The code works once and expires in 15 minutes. Use it only if you started this sign-in.")]
+    oficial, cli = ("Claude", "Claude Code") if servicio == "Claude" else ("OpenAI", "Codex")
+    seguridad = [tx(f"LUSE no ve tu contraseña ni guarda ningún dato: todo lo procesa el servicio oficial de {oficial}.",
+                    f"LUSE never sees your password or stores any data: everything is handled by {oficial}'s official "
+                    "service.")] + seguridad + [
+        tx(f"LUSE solo facilita el acceso. También puedes iniciar sesión como siempre desde {cli} y LUSE funciona igual.",
+           f"LUSE just makes signing in easier. You can also sign in the usual way from {cli} and LUSE works the same.")]
+    lineas += ["", negrita(tx("Es seguro", "It's safe"))] + [parrafo(f"· {t}", "  ").replace("  · ", "· ", 1)
+                                                            for t in seguridad]
+    if relevo:
+        lineas += ["", tx("También puedes pegar el código aquí.", "You can also paste the code here.")]
+    return ("\n".join(lineas) + "\n\n").replace("\n", "\r\n").encode()
+
+
+def abrir_navegador(enlace):
+    for comando in (["xdg-open", enlace], ["gio", "open", enlace]):
+        if shutil.which(comando[0]):
+            try:
+                subprocess.Popen(comando, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                return
+            except OSError:
+                pass
+
+
+def con_qr(cmd, env, servicio, grafico):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return subprocess.run(cmd, env=env).returncode
     import pty, select, termios, tty
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe(cmd[0], cmd, env)
-    listo, extra = threading.Event(), ""
-    if relevo:
+    listo, relevo = threading.Event(), None
+    if servicio == "Claude":
         cfg, tema = avisos_config(), f"luse-login-{secrets.token_hex(10)}"
-        enlace = f"{cfg['servidor']}/{tema}"
+        relevo = f"{cfg['servidor']}/{tema}"
         threading.Thread(target=escuchar_codigo, args=(cfg, tema, fd, listo), daemon=True).start()
-        extra = ("\r\n" + tx("Cuando Claude te muestre el código, cópialo, escanea este QR y envíalo:",
-                             "When Claude shows the code, copy it, scan this QR and send it:") + "\r\n"
-                 + qr_texto(enlace).replace("\n", "\r\n") + "\r\n" + enlace + "\r\n"
-                 + tx("También puedes pegarlo o escribirlo aquí.", "You can also paste or type it here.") + "\r\n")
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
     except OSError:
@@ -1408,7 +1514,12 @@ def con_qr(cmd, env, relevo=False):
     tty.setraw(0)
     try:
         while True:
-            listos = select.select([fd, 0], [], [])[0]
+            listos = select.select([fd, 0], [], [], None if mostrado else 4)[0]
+            if not listos:
+                if previo and b"https://" not in ANSI.sub(b"", previo):
+                    os.write(1, previo)
+                    previo = b""
+                continue
             if fd in listos:
                 try:
                     datos = os.read(fd, 4096)
@@ -1416,14 +1527,26 @@ def con_qr(cmd, env, relevo=False):
                     break
                 if not datos:
                     break
-                if not mostrado:
+                if mostrado:
+                    os.write(1, AVISO_CODEX.sub(b"", datos) if servicio == "Codex" else datos)
+                else:
                     previo += datos
-                    m = re.search(rb"https://[^\s\x1b\x07\"'<>]+(?=[\s\x1b\x07])", previo)
-                    if m:
-                        mostrado = True
-                        datos += ("\r\n" + tx("Escanéalo con tu celular:", "Scan it with your phone:") + "\r\n"
-                                  + qr_texto(m.group().decode()).replace("\n", "\r\n") + "\r\n" + extra).encode()
-                os.write(1, datos)
+                    limpio = ANSI.sub(b"", previo)
+                    url = re.search(rb"https://[^\s\"'<>]+(?=\s)", limpio)
+                    codigo = CODIGO_DISPOSITIVO.search(limpio, url.end()) if url and servicio == "Codex" else None
+                    if url and (servicio == "Claude" or codigo):
+                        enlace = url.group().decode()
+                        marca = codigo.group() if codigo else url.group()
+                        corte = previo.rfind(marca)
+                        corte = previo.find(b"\n", corte) + 1 or len(previo)
+                        if servicio == "Codex" and grafico:
+                            abrir_navegador(enlace)
+                        os.write(1, pantalla_login(servicio, enlace, grafico, codigo and codigo.group().decode(),
+                                                   relevo) + AVISO_CODEX.sub(b"", previo[corte:]).lstrip(b"\r\n"))
+                        mostrado, previo = True, b""
+                    elif len(previo) > 16384:
+                        os.write(1, previo)
+                        mostrado, previo = True, b""
             if 0 in listos:
                 entrada = os.read(0, 1024)
                 if not entrada:
@@ -1432,6 +1555,8 @@ def con_qr(cmd, env, relevo=False):
     finally:
         listo.set()
         termios.tcsetattr(0, termios.TCSAFLUSH, viejo)
+        if previo:
+            os.write(1, previo)
     estado = os.waitpid(pid, 0)[1]
     return (estado >> 8) & 0xFF
 
@@ -1442,7 +1567,7 @@ def comando_login(args):
         print(tx("Uso: luse login [claude|codex|<id de cuenta>]", "Usage: luse login [claude|codex|<account id>]"),
               file=sys.stderr)
         return 2
-    grafico = (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("SSH_CONNECTION")
+    grafico = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("SSH_CONNECTION")
     codigo = 0
     for c in elegidas:
         ruta = binario(c["servicio"], config())
@@ -1451,9 +1576,13 @@ def comando_login(args):
             codigo = 1
             continue
         print(tx(f"Iniciando sesión en {c['id']}…", f"Signing in to {c['id']}…"), flush=True)
-        extra = [] if grafico or c["servicio"] == "Claude" else ["--device-auth"]
-        codigo |= con_qr([ruta, *LOGIN[c["servicio"]], *extra], entorno_cuenta(c, ruta),
-                         relevo=not grafico and c["servicio"] == "Claude")
+        env = entorno_cuenta(c, ruta)
+        extra = ["--device-auth"] if c["servicio"] == "Codex" else []
+        salida = con_qr([ruta, *LOGIN[c["servicio"]], *extra], env, c["servicio"], grafico)
+        if salida and extra and grafico:
+            print(tx("Probando con el inicio de sesión en el navegador…", "Trying browser sign-in instead…"), flush=True)
+            salida = subprocess.run([ruta, *LOGIN[c["servicio"]]], env=env).returncode
+        codigo |= salida
     lista_cuentas()
     return codigo
 
@@ -1652,6 +1781,14 @@ def consultar(red=True):
         if local and ahora - local.get("actualizado", 0) < LOCAL_VIGENTE \
                 and local["actualizado"] >= anterior.get("actualizado", 0):
             datos[nombre] = {**anterior, **local, "fuente": "claude-code"}
+            vencido = 0 < (anterior.get("reinicios_vence") or 0) <= ahora
+            if red and (vencido or ahora - anterior.get("revisado", 0) >= HORA) and anterior.get("reintentar", 0) <= ahora:
+                try:
+                    remoto = claude(c)
+                    datos[nombre].update({k: remoto.get(k) for k in ("reinicios", "reinicios_vence")})
+                except Exception:
+                    pass
+                datos[nombre]["revisado"] = ahora
             continue
         try:
             modificado = os.path.getmtime(auth(c))
@@ -1665,7 +1802,7 @@ def consultar(red=True):
             datos[nombre] = anterior
             continue
         try:
-            datos[nombre] = {**(claude if servicio == "Claude" else codex)(c), "actualizado": ahora}
+            datos[nombre] = {**(claude if servicio == "Claude" else codex)(c), "actualizado": ahora, "revisado": ahora}
         except Exception as e:
             fallos = anterior.get("fallos", 0)
             datos[nombre] = {**anterior, "fallo": ahora, "fallos": fallos + 1, "reintentar": ahora + espera(e, fallos),
@@ -1695,8 +1832,21 @@ def detalle(datos):
         hora = time.strftime("%H:%M", time.localtime(r)) if r else "?"
         pct = {k: f"{round(d[k])}%" if d.get(k) is not None else "–" for k in ("sesion", "semana")}
         lineas.append(f"{d.get('etiqueta', nombre)}: {T['sesion']} {pct['sesion']} ({T['reinicia']} {hora}) · {T['semana']} {pct['semana']}"
+                      + (f" · {texto_reinicios(d['reinicios'], d.get('reinicios_vence'))}"
+                         if isinstance(d.get("reinicios"), int) else "")
                       + (f" · {T['viejo']}" if d.get("viejo") else ""))
     return lineas
+
+
+def texto_reinicios(n, vence=None):
+    if not n:
+        return tx("sin reinicios disponibles", "no resets available")
+    texto = tx(f"{n} reinicio{'s' * (n > 1)} disponible{'s' * (n > 1)}", f"{n} reset{'s' * (n > 1)} available")
+    if not vence:
+        return texto
+    f = datetime.fromtimestamp(vence)
+    mes = tx("ene feb mar abr may jun jul ago sep oct nov dic", "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec").split()[f.month - 1]
+    return texto + tx(f", vence el {f.day} {mes}", f", expires {mes} {f.day}")
 
 
 if __name__ == "__main__":

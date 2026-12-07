@@ -16,10 +16,13 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_positioner::{Position, WindowExt};
 
 const ANCHO: f64 = 360.0;
-const ENLACES: [(&str, &str); 3] = [
+const INICIO: &str = "--inicio";
+const ENLACES: [(&str, &str); 5] = [
     ("github", "https://github.com/aleff-eco"),
     ("portafolio", "https://www.devaleff.com/"),
     ("repositorio", "https://github.com/aleff-eco/luseia"),
+    ("reinicios", "https://chatgpt.com/codex/settings/usage"),
+    ("reinicios-claude", "https://claude.ai/settings/usage"),
 ];
 
 #[derive(Default)]
@@ -303,6 +306,7 @@ async fn restablecer(app: AppHandle) -> Value {
         }
         let estado = renovar::restablecer();
         let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false, "circulo": false}));
+        let _ = app.autolaunch().enable();
         actualizar_bandeja(&app, &uso::consultar(false, false));
         despertar(&compartido);
         estado
@@ -497,9 +501,12 @@ fn main() {
     if let Some(codigo) = luse_core::cli::ejecutar(&args) {
         std::process::exit(codigo);
     }
+    if args.iter().any(|a| a == INICIO) {
+        std::thread::sleep(Duration::from_secs(15));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| mostrar(app)))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![INICIO])))
         .plugin(tauri_plugin_positioner::init())
         .manage(Compartido::default())
         .invoke_handler(tauri::generate_handler![
@@ -534,8 +541,10 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             closego::desactivar();
-            if !rutas::preferencias().exists() {
+            if !rutas::preferencias().exists() || handle.autolaunch().is_enabled().unwrap_or(false) {
                 let _ = handle.autolaunch().enable();
+            }
+            if !rutas::preferencias().exists() {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = statusline::instalar(&exe);
                 }

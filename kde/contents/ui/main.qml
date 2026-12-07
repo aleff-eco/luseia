@@ -669,6 +669,27 @@ PlasmoidItem {
                                 }
                             }
                         }
+
+                        RowLayout {
+                            readonly property var n: tarjeta.d.reinicios
+                            readonly property bool claude: (tarjeta.d.servicio || (root.cuentas[tarjeta.modelData] || {}).servicio) === "Claude"
+                            readonly property string vence: tarjeta.d.reinicios_vence ? new Date(tarjeta.d.reinicios_vence * 1000).toLocaleDateString(Qt.locale(Qt.locale().uiLanguages[0] || ""), "d MMM") : ""
+                            visible: Number.isInteger(n)
+                            Layout.fillWidth: true
+                            PlasmaComponents.Label {
+                                text: !parent.n ? root.t("Sin reinicios disponibles", "No resets available")
+                                    : parent.n + " " + (parent.n === 1 ? root.t("reinicio disponible", "reset available") : root.t("reinicios disponibles", "resets available"))
+                                    + (parent.vence ? root.t(", vence el ", ", expires ") + parent.vence : "")
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                font.features: ({ "tnum": 1 })
+                                Layout.fillWidth: true
+                            }
+                            PlasmaComponents.Button {
+                                visible: parent.n > 0
+                                text: root.t("Aplicar", "Apply")
+                                onClicked: Qt.openUrlExternally(parent.claude ? "https://claude.ai/settings/usage" : "https://chatgpt.com/codex/settings/usage")
+                            }
+                        }
                     }
                 }
 
@@ -934,7 +955,7 @@ PlasmoidItem {
                             required property int index
                             readonly property var c: root.cuentas[modelData] || {}
                             readonly property int total: Object.keys(root.cuentas).length
-                            readonly property bool usable: c.sesion === true && !c.predeterminada && Object.keys(root.cuentas).some(n => root.cuentas[n].servicio === c.servicio && root.cuentas[n].predeterminada)
+                            readonly property bool usable: c.sesion === true && !c.predeterminada
                             property bool editando: false
                             property bool confirmar: false
                             Layout.fillWidth: true
@@ -1356,8 +1377,8 @@ PlasmoidItem {
                             }
                         }
                         PlasmaComponents.Label {
-                            text: root.prueba || (verQr.checked ? root.t("Escanéalo con la cámara del celular para abrir el tema y suscribirte en ntfy.", "Scan it with your phone camera to open the topic and subscribe in ntfy.")
-                                : root.t("Instala ntfy en tu celular y suscríbete a este tema.", "Install ntfy on your phone and subscribe to this topic."))
+                            text: root.prueba || (verQr.checked ? root.t("Escanéalo para ver el tema en el celular. Luego, en la app ntfy, toca + y suscríbete a ese tema.", "Scan to view the topic on your phone. Then, in ntfy, tap + and subscribe to that topic.")
+                                : root.t("Instala ntfy para recibir avisos en tu celular.", "Install ntfy to receive alerts on your phone."))
                             font: Kirigami.Theme.smallFont
                             opacity: 0.7
                             wrapMode: Text.WordWrap

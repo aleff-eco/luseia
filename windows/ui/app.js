@@ -13,13 +13,15 @@ const TEXTOS = es ? {
     sinCli: (n, c) => `${n} no está instalado. Instálalo con: ${c}`, fallaSesion: e => `No se pudo abrir el inicio de sesión: ${e}`,
     copiar: 'Copiar', copiado: 'Copiado', probar: 'Probar', anadirCuenta: 'Añadir cuenta',
     arrastrar: 'Arrastrar para ordenar', mostrarBarra: 'Mostrar en la barra', ocultarBarra: 'Ocultar de la barra', cambiarNombre: 'Cambiar nombre',
-    masOpciones: 'Más opciones', usarTerminal: 'Usar en la terminal', quitar: 'Cerrar sesión y quitar',
+    reinicios: n => !n ? 'Sin reinicios disponibles' : `${n} ${n === 1 ? 'reinicio disponible' : 'reinicios disponibles'}`, aplicar: 'Aplicar', vence: f => `, vence el ${f}`,
+    masOpciones: 'Más opciones', usarTerminal: 'Usar en la terminal', seUsaTerminal: 'Se usa en la terminal', quitar: 'Cerrar sesión y quitar',
     quitarPregunta: '¿Cerrar sesión y quitar la cuenta?', quitarBoton: 'Quitar', cancelar: 'Cancelar',
     informacion: 'Información', version: v => `Versión ${v}`, activo: 'Activo', apagado: 'Apagado', activos: 'Activos', apagados: 'Apagados',
     si: 'Sí', no: 'No', noDisponible: 'No disponible', sinTapa: 'Tu equipo no tiene tapa', avisosCelular: 'Avisos al celular',
     inicioWindows: 'Iniciar con Windows', comandoLuse: 'Comando luse', instalado: 'Instalado', noInstalado: 'No instalado',
     escribeLuse: 'Escribe luse en la terminal', reinstalar: 'Reinstala LUSE para agregarlo', cuentasActivas: 'Cuentas activas',
-    deTotal: (a, t) => `${a} de ${t}`,
+    deTotal: (a, t) => `${a} de ${t}`, notaNtfy: 'Instala ntfy para recibir avisos en tu celular.',
+    notaQr: 'Escanéalo para ver el tema en el celular. Luego, en la app ntfy, toca + y suscríbete a ese tema.',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
@@ -31,13 +33,15 @@ const TEXTOS = es ? {
     sinCli: (n, c) => `${n} is not installed. Install it with: ${c}`, fallaSesion: e => `Couldn't open sign-in: ${e}`,
     copiar: 'Copy', copiado: 'Copied', probar: 'Test', anadirCuenta: 'Add account',
     arrastrar: 'Drag to reorder', mostrarBarra: 'Show in panel', ocultarBarra: 'Hide from panel', cambiarNombre: 'Rename',
-    masOpciones: 'More options', usarTerminal: 'Use in terminal', quitar: 'Sign out and remove',
+    reinicios: n => !n ? 'No resets available' : `${n} ${n === 1 ? 'reset available' : 'resets available'}`, aplicar: 'Apply', vence: f => `, expires ${f}`,
+    masOpciones: 'More options', usarTerminal: 'Use in terminal', seUsaTerminal: 'Used in terminal', quitar: 'Sign out and remove',
     quitarPregunta: 'Sign out and remove this account?', quitarBoton: 'Remove', cancelar: 'Cancel',
     informacion: 'About', version: v => `Version ${v}`, activo: 'On', apagado: 'Off', activos: 'On', apagados: 'Off',
     si: 'Yes', no: 'No', noDisponible: 'Not available', sinTapa: 'Your computer has no lid', avisosCelular: 'Phone alerts',
     inicioWindows: 'Start with Windows', comandoLuse: 'luse command', instalado: 'Installed', noInstalado: 'Not installed',
     escribeLuse: 'Type luse in the terminal', reinstalar: 'Reinstall LUSE to add it', cuentasActivas: 'Active accounts',
-    deTotal: (a, t) => `${a} of ${t}`,
+    deTotal: (a, t) => `${a} of ${t}`, notaNtfy: 'Install ntfy to receive alerts on your phone.',
+    notaQr: 'Scan to view the topic on your phone. Then, in ntfy, tap + and subscribe to that topic.',
 };
 const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
@@ -48,7 +52,7 @@ const ETIQUETAS_EN = {
     servicios: 'Accounts', anadirCuenta: 'Add account', panel: 'Tray', numero: 'Number', circulo: 'Circle',
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
     funciones: 'Features', creditos: 'Credits', creador: 'Creator of LUSE', portafolio: 'Portfolio',
-    notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', notaQr: 'Scan it with your phone camera to open the topic and subscribe in ntfy.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
+    avisarAl: 'Alert at', avisarDe: 'Alert me about',
 };
 const EVENTOS = es
     ? [['estado', 'Cambios'], ['fresh', 'Inicios'], ['fallo', 'Fallos'], ['uso', 'Uso'], ['listo', 'Listo'], ['sesion', 'Sesión']]
@@ -224,6 +228,18 @@ function pintarServicios() {
             barra.append(relleno);
             limite.append(texto, barra);
             tarjeta.append(limite);
+        }
+        if (Number.isInteger(d.reinicios)) {
+            const fila = elemento('div', 'reinicios');
+            const vence = d.reinicios > 0 && d.reinicios_vence
+                ? TEXTOS.vence(new Date(d.reinicios_vence * 1000).toLocaleDateString(navigator.language, {day: 'numeric', month: 'short'})) : '';
+            fila.append(elemento('span', '', TEXTOS.reinicios(d.reinicios) + vence));
+            if (d.reinicios > 0) {
+                const aplicar = elemento('button', 'chip', TEXTOS.aplicar);
+                aplicar.onclick = () => invoke('abrir', {destino: d.servicio === 'Claude' ? 'reinicios-claude' : 'reinicios'});
+                fila.append(aplicar);
+            }
+            tarjeta.append(fila);
         }
         return tarjeta;
     }));
@@ -457,7 +473,6 @@ function pintarServiciosConfiguracion() {
                     opciones[(actual + (evento.key === 'ArrowDown' ? 1 : opciones.length - 1)) % opciones.length]?.focus();
                 }
             };
-            const hayPredeterminada = entradas.some(([, otra]) => otra.servicio === cuenta.servicio && otra.predeterminada);
             menu.append(
                 opcionMenu('lapiz', TEXTOS.cambiarNombre, () => {
                     editandoCuenta = nombre;
@@ -470,8 +485,10 @@ function pintarServiciosConfiguracion() {
             );
             if (!cuenta.sesion)
                 menu.append(opcionMenu('sesion', TEXTOS.iniciarSesion, () => iniciarSesion(nombre)));
-            else if (!cuenta.predeterminada && hayPredeterminada)
+            else if (!cuenta.predeterminada)
                 menu.append(opcionMenu('terminal', TEXTOS.usarTerminal, () => usarCuenta(nombre)));
+            else
+                menu.append(opcionMenu('terminal', TEXTOS.seUsaTerminal, () => {}, false));
             menu.append(opcionMenu('salir', TEXTOS.quitar, () => {
                 confirmarCuenta = nombre;
                 pintarServiciosConfiguracion();
@@ -792,6 +809,8 @@ async function iniciar() {
         for (const e of document.querySelectorAll('[data-t]'))
             e.textContent = ETIQUETAS_EN[e.dataset.t] ?? e.textContent;
     }
+    for (const nombre of ['notaNtfy', 'notaQr'])
+        document.querySelector(`[data-t="${nombre}"]`).textContent = TEXTOS[nombre];
     $('titulo').textContent = TEXTOS.cabecera;
     for (const nombre of ['Claude', 'Codex'])
         estado.logos[nombre] = await invoke('logo', {servicio: nombre});

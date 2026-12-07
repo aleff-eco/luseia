@@ -13,6 +13,7 @@
   <a href="LICENSE"><img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-22c55e"></a>
   <img alt="Linux" src="https://img.shields.io/badge/Linux-KDE%20%C2%B7%20GNOME%20%C2%B7%20XFCE%20%C2%B7%20Cinnamon%20%C2%B7%20MATE-64748b">
   <img alt="Windows 10 y 11" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-64748b">
+  <img alt="Visitas" src="https://visitor-badge.laobi.icu/badge?page_id=aleff-eco.luseia&left_text=visitas&right_color=%233b82f6">
 </p>
 
 <p align="center">
@@ -82,9 +83,9 @@ Iniciando sesión en Claude…
 Iniciando sesión en Codex…
 ```
 
-- Debajo del enlace aparece un **QR**: escanéalo con el celular y autoriza desde ahí.
-- **Claude** te da al final un código largo. No hace falta escribirlo: la terminal muestra un segundo QR que abre un tema de ntfy de un solo uso; pega ahí el código, envíalo y el servidor lo recibe solo. También puedes pegarlo o escribirlo en la terminal.
-- **Codex** usa el inicio con código de dispositivo (`codex login --device-auth`): el servidor recibe la sesión solo en cuanto autorizas.
+- Con escritorio, LUSE abre tu navegador. Si no se abre, o si prefieres el celular, usa el enlace o escanea el **QR** que aparece debajo.
+- **Claude** te da al final un código largo. No hace falta escribirlo: junto al primero aparece un segundo QR que abre un tema de ntfy de un solo uso; pega ahí el código, envíalo y la terminal lo recibe sola. También puedes pegarlo o escribirlo en la terminal.
+- **Codex** usa el inicio con código de dispositivo (`codex login --device-auth`): abre el enlace, escribe el código que muestra la terminal y la sesión llega sola en cuanto autorizas. Si tu cuenta no lo permite, LUSE vuelve al inicio en el navegador.
 - `luse login codex` inicia solo uno. Si la CLI no está instalada, te dice cómo instalarla.
 
 El código de Claude viaja por ntfy (o por tu servidor ntfy, si configuraste uno), pero no sirve sin la llave que se queda en tu servidor, y solo se puede usar una vez.
@@ -284,6 +285,14 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI.
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+
+## Novedades de la 1.3.2
+
+- **Reinicios disponibles de Claude y Codex:** cuántos tienes y cuándo vence el más próximo, con un botón **Aplicar** que abre la página oficial para usarlos.
+- **Inicio de sesión más claro:** LUSE abre el navegador y además muestra el enlace y los QR, uno debajo del otro, con una explicación de para qué sirve cada uno y de por qué es seguro. El QR de Codex es más pequeño.
+- **Iniciar con Windows** vuelve a funcionar: LUSE renueva su entrada de inicio en cada arranque y espera a que Windows termine de cargar.
+- **Usar en la terminal** aparece en Windows aunque no tengas una cuenta predeterminada.
+- El tema de ntfy se muestra completo y los textos explican cómo suscribirte desde la app.
 
 ## Novedades de la 1.3.1
 

@@ -135,6 +135,10 @@
     spacing: 5px;
 }
 
+.luse-resets {
+    spacing: 8px;
+}
+
 .luse-bar {
     height: 4px;
 }
