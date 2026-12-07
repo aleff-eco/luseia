@@ -90,7 +90,7 @@ mod imp {
     pub fn disponible() -> bool {
         let mut capacidades: SYSTEM_POWER_CAPABILITIES = unsafe { std::mem::zeroed() };
         let leido = unsafe { GetPwrCapabilities(&mut capacidades) };
-        leido != Default::default() && capacidades.LidPresent != Default::default()
+        leido != 0 && capacidades.LidPresent != 0
     }
 
     pub fn activar() -> Result<(), String> {
