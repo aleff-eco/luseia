@@ -29,7 +29,7 @@ Solo la última versión publicada recibe correcciones de seguridad.
 | ntfy (`ntfy.sh` o tu servidor) | Solo durante `luse login` de Claude, si envías el código desde el celular | El código de un solo uso que tú envías desde el celular |
 | `claude.ai` o npm | Solo si pulsas **Instalar** | La descarga del instalador oficial de la CLI |
 
-Para Claude, LUSE usa primero los datos que Claude Code le pasa por la statusline y solo consulta la API si tienen más de 10 minutos.
+Para Claude, LUSE usa primero los datos que Claude Code le pasa por la statusline y solo consulta la API si tienen más de 10 minutos; los reinicios disponibles se revisan como máximo una vez por hora.
 
 ## Medidas integradas
 

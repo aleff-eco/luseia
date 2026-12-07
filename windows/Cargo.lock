@@ -2146,7 +2146,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luse"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "luse-core",
  "resvg",
@@ -2161,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "luse-cli"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "chrono",
  "luse-core",
@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "luse-core"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",

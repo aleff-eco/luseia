@@ -119,6 +119,8 @@ No abre puertos ni interfaces web: todo pasa por la terminal, y con `luse avisos
 
 Descarga el instalador de la [última versión](https://github.com/aleff-eco/luseia/releases/latest) (`x64` para la mayoría de equipos, `arm64` para equipos con procesador ARM) y ejecútalo; no pide permisos de administrador. LUSE aparece en la bandeja con el porcentaje de cada IA con sesión iniciada, en una pastilla con su color (naranja para Claude, blanca o negra para Codex según la barra) que se bordea de ámbar al 80 % y de rojo al 95 % (o un anillo con el logo, si lo prefieres). Al pasar el mouse ves la sesión, la hora de reinicio y la semana; arranca con Windows y conecta la statusline de Claude Code.
 
+La firma de los instaladores sigue la [política de firma de código](CODE_SIGNING.md).
+
 El instalador también agrega el comando `luse` a la terminal (PowerShell o CMD): `luse`, `luse -v`, `luse login`, `luse cuentas`, `luse fresh-start` y `luse avisos` funcionan igual que en Linux. Abre una terminal nueva después de instalar para que lo encuentre.
 
 ## Fresh Start
@@ -286,6 +288,11 @@ Para compilar el instalador de Windows en local, compila antes el comando de la 
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
 
+## Novedades de la 1.3.3
+
+- **Iniciar con Windows** vuelve a registrarse una sola vez, al activarlo, y LUSE ya no espera al arrancar. Esa espera y reescribir la entrada de inicio en cada arranque hacían que algunos antivirus lo marcaran como sospechoso.
+- Preparación para firmar los instaladores con SignPath Foundation ([política de firma](CODE_SIGNING.md)).
+
 ## Novedades de la 1.3.2
 
 - **Reinicios disponibles de Claude y Codex:** cuántos tienes y cuándo vence el más próximo, con un botón **Aplicar** que abre la página oficial para usarlos.
@@ -353,4 +360,4 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 
 ## Créditos y licencia
 
-LUSE se distribuye bajo la [licencia MIT](LICENSE). El logo de LUSE y los iconos de Fresh Start y Close & Go son propios del proyecto, bajo la misma licencia. Los logos de Claude y Codex proceden de [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](iconos/LICENSE)). Los avisos se entregan con [ntfy](https://ntfy.sh), un servicio de terceros que solo se usa si lo activas. Claude es una marca de Anthropic y Codex es una marca de OpenAI; LUSE no está afiliado a ninguna de las dos.
+LUSE se distribuye bajo la [licencia MIT](LICENSE). El logo de LUSE y los iconos de Fresh Start y Close & Go son propios del proyecto, bajo la misma licencia. Los logos de Claude y Codex proceden de [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](iconos/LICENSE)). La firma de código para Windows es cortesía de [SignPath.io](https://about.signpath.io), con certificado de [SignPath Foundation](https://signpath.org). Los avisos se entregan con [ntfy](https://ntfy.sh), un servicio de terceros que solo se usa si lo activas. Claude es una marca de Anthropic y Codex es una marca de OpenAI; LUSE no está afiliado a ninguna de las dos.
