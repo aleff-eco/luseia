@@ -16,9 +16,9 @@ MATE=(org.mate.power-manager "action-lid-ac:'blank'" "action-lid-battery:'blank'
 
 IDIOMA="${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}"
 if [[ "$IDIOMA" == es* ]]; then
-  NO_ACTIVA="No se pudo activar Close & Go"; POR_QUE="Sigue trabajando con la tapa cerrada"; USO="Uso: close-go [on|off|alternar|estado]"
+  NO_ACTIVA="No se pudo activar Close & Go"; POR_QUE="Sigue trabajando con la tapa cerrada"; USO="Uso: close-go [on|off|alternar|estado|soporte]"
 else
-  NO_ACTIVA="Could not enable Close & Go"; POR_QUE="Keep working with the lid closed"; USO="Usage: close-go [on|off|toggle|status]"
+  NO_ACTIVA="Could not enable Close & Go"; POR_QUE="Keep working with the lid closed"; USO="Usage: close-go [on|off|toggle|status|support]"
 fi
 
 con_systemd() { command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; }
@@ -58,6 +58,17 @@ pantalla_gnome() {
   [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] || return 0
   busctl --user set-property org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig \
     org.gnome.Mutter.DisplayConfig PowerSaveMode i "$1" 2>/dev/null || true
+}
+
+con_tapa() {
+  local f v
+  for f in /proc/acpi/button/lid/*/state; do [ -r "$f" ] && return 0; done
+  for f in /sys/class/input/input*/capabilities/sw; do
+    v="$(cat "$f" 2>/dev/null)" || continue
+    v="${v##* }"
+    [[ "$v" =~ ^[0-9a-fA-F]+$ ]] && (( 16#$v & 1 )) && return 0
+  done
+  return 1
 }
 
 en_bateria() { grep -qx Discharging /sys/class/power_supply/BAT*/status 2>/dev/null; }
@@ -139,6 +150,8 @@ case "${1:-estado}" in
         if [ -f "$RESPALDO" ] || [ -f "$PERFIL" ]; then "$YO" restaurar; fi
         echo inactivo ;;
     esac ;;
+  soporte|support)
+    if con_tapa; then echo si; else echo sin-tapa; fi ;;
   preparar)
     if [ -f "$RESPALDO" ]; then "$YO" restaurar; fi
     mkdir -p "${RESPALDO%/*}"

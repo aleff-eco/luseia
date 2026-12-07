@@ -1,0 +1,10 @@
+[package]
+name = "luse-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+luse-core = { path = "../core" }
+serde_json = { version = "1", features = ["preserve_order"] }

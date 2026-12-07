@@ -3,7 +3,7 @@
 mod icono;
 mod recursos;
 
-use luse_core::{avisos, closego, cuentas, renovar, rutas, statusline, uso};
+use luse_core::{avisos, closego, cuentas, renovar, rutas, statusline, terminal, uso};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,6 +16,11 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_positioner::{Position, WindowExt};
 
 const ANCHO: f64 = 360.0;
+const ENLACES: [(&str, &str); 3] = [
+    ("github", "https://github.com/aleff-eco"),
+    ("portafolio", "https://www.devaleff.com/"),
+    ("repositorio", "https://github.com/aleff-eco/luseia"),
+];
 
 #[derive(Default)]
 struct Compartido {
@@ -273,6 +278,9 @@ async fn close_go(app: AppHandle, activar: bool) -> Result<bool, String> {
             }
             return Ok(false);
         }
+        if !closego::disponible() {
+            return Err("sin-tapa".into());
+        }
         closego::activar()?;
         let bandera = Arc::new(AtomicBool::new(true));
         mantener_close_go(app.clone(), bandera.clone());
@@ -408,9 +416,7 @@ fn iniciar_sesion(id: String) -> Result<(), String> {
     luse_core::ping::iniciar_sesion(&id, &renovar::config())
 }
 
-#[tauri::command]
-fn instalar(servicio: String) -> Result<(), String> {
-    let (_, url) = luse_core::ping::INSTALAR.iter().find(|(n, _)| *n == servicio).ok_or("servicio")?;
+fn abrir_url(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -423,6 +429,28 @@ fn instalar(servicio: String) -> Result<(), String> {
     #[cfg(not(windows))]
     let _ = url;
     Ok(())
+}
+
+#[tauri::command]
+fn instalar(servicio: String) -> Result<(), String> {
+    let (_, url) = luse_core::ping::INSTALAR.iter().find(|(n, _)| *n == servicio).ok_or("servicio")?;
+    abrir_url(url)
+}
+
+#[tauri::command]
+fn abrir(destino: String) -> Result<(), String> {
+    let (_, url) = ENLACES.iter().find(|(n, _)| *n == destino).ok_or("destino")?;
+    abrir_url(url)
+}
+
+#[tauri::command]
+fn info(app: AppHandle) -> Value {
+    let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    json!({
+        "version": app.package_info().version.to_string(),
+        "closeGo": closego::disponible(),
+        "terminal": carpeta.is_some_and(|dir| terminal::instalada(&dir)),
+    })
 }
 
 #[tauri::command]
@@ -498,6 +526,8 @@ fn main() {
             usar_cuenta,
             iniciar_sesion,
             instalar,
+            abrir,
+            info,
             ajustar_alto,
             salir
         ])

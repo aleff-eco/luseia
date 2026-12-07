@@ -62,7 +62,7 @@ js = re.sub(r"^import (\w+) from 'gi://(\w+)';$", r"const \1 = imports.gi.\2;", 
 js = re.sub(r"^import \* as (\w+) from 'resource:///org/gnome/shell/ui/(\w+)\.js';$", r"const \1 = imports.ui.\2;", js, flags=re.M)
 js = re.sub(r"^import \{Extension\} from .*$\n", "", js, flags=re.M)
 js = js.replace("export default class LuseExtension extends Extension {",
-                "class LuseExtension {\n    constructor(meta) {\n        this.uuid = meta.uuid;\n    }\n")
+                "class LuseExtension {\n    constructor(meta) {\n        this.uuid = meta.uuid;\n        this.metadata = meta.metadata;\n    }\n")
 js += "\nfunction init(meta) {\n    return new LuseExtension(meta);\n}\n"
 if re.search(r"^(import|export) ", js, flags=re.M):
     sys.exit("extension.js: conversión incompleta para GNOME 42-44")

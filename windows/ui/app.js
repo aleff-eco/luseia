@@ -15,6 +15,11 @@ const TEXTOS = es ? {
     arrastrar: 'Arrastrar para ordenar', mostrarBarra: 'Mostrar en la barra', ocultarBarra: 'Ocultar de la barra', cambiarNombre: 'Cambiar nombre',
     masOpciones: 'Más opciones', usarTerminal: 'Usar en la terminal', quitar: 'Cerrar sesión y quitar',
     quitarPregunta: '¿Cerrar sesión y quitar la cuenta?', quitarBoton: 'Quitar', cancelar: 'Cancelar',
+    informacion: 'Información', version: v => `Versión ${v}`, activo: 'Activo', apagado: 'Apagado', activos: 'Activos', apagados: 'Apagados',
+    si: 'Sí', no: 'No', noDisponible: 'No disponible', sinTapa: 'Tu equipo no tiene tapa', avisosCelular: 'Avisos al celular',
+    inicioWindows: 'Iniciar con Windows', comandoLuse: 'Comando luse', instalado: 'Instalado', noInstalado: 'No instalado',
+    escribeLuse: 'Escribe luse en la terminal', reinstalar: 'Reinstala LUSE para agregarlo', cuentasActivas: 'Cuentas activas',
+    deTotal: (a, t) => `${a} de ${t}`,
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
@@ -28,6 +33,11 @@ const TEXTOS = es ? {
     arrastrar: 'Drag to reorder', mostrarBarra: 'Show in panel', ocultarBarra: 'Hide from panel', cambiarNombre: 'Rename',
     masOpciones: 'More options', usarTerminal: 'Use in terminal', quitar: 'Sign out and remove',
     quitarPregunta: 'Sign out and remove this account?', quitarBoton: 'Remove', cancelar: 'Cancel',
+    informacion: 'About', version: v => `Version ${v}`, activo: 'On', apagado: 'Off', activos: 'On', apagados: 'Off',
+    si: 'Yes', no: 'No', noDisponible: 'Not available', sinTapa: 'Your computer has no lid', avisosCelular: 'Phone alerts',
+    inicioWindows: 'Start with Windows', comandoLuse: 'luse command', instalado: 'Installed', noInstalado: 'Not installed',
+    escribeLuse: 'Type luse in the terminal', reinstalar: 'Reinstall LUSE to add it', cuentasActivas: 'Active accounts',
+    deTotal: (a, t) => `${a} of ${t}`,
 };
 const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
@@ -37,6 +47,7 @@ const ETIQUETAS_EN = {
     restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
     servicios: 'Accounts', anadirCuenta: 'Add account', panel: 'Tray', numero: 'Number', circulo: 'Circle',
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
+    funciones: 'Features', creditos: 'Credits', creador: 'Creator of LUSE', portafolio: 'Portfolio',
     notaNtfy: 'Install ntfy on your phone and subscribe to this topic.', notaQr: 'Scan it with your phone camera to open the topic and subscribe in ntfy.', avisarAl: 'Alert at', avisarDe: 'Alert me about',
 };
 const EVENTOS = es
@@ -45,7 +56,7 @@ const EVENTOS = es
 const PESTANAS = ['general', 'fresh', 'avisos'];
 
 const $ = id => document.getElementById(id);
-const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, ajustes: false, cuentas: {}};
+const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, pagina: 'principal', cuentas: {}, info: {}};
 let editandoCuenta = null;
 
 const hora = h => `${String(h % 24).padStart(2, '0')}:00`;
@@ -164,8 +175,21 @@ function abrirMenuCuenta(nombre) {
     menuCuenta = menuCuenta === nombre ? null : nombre;
     confirmarCuenta = null;
     pintarServiciosConfiguracion();
-    if (menuCuenta)
-        requestAnimationFrame(() => $('servicios-config').querySelector('.menu-opcion:not(:disabled)')?.focus());
+    const menu = $('servicios-config').querySelector('.menu-cuenta');
+    if (!menu)
+        return;
+    const caja = menu.getBoundingClientRect();
+    if (caja.bottom > $('app').offsetHeight && caja.top - caja.height - 48 > 0)
+        menu.classList.add('arriba');
+    ajustarAlto();
+    requestAnimationFrame(() => menu.querySelector('.menu-opcion:not(:disabled)')?.focus());
+}
+
+function cerrarMenuCuenta() {
+    if (!menuCuenta)
+        return;
+    menuCuenta = null;
+    pintarServiciosConfiguracion();
 }
 
 function pintarServicios() {
@@ -641,7 +665,11 @@ async function muestrear() {
 let ajustePendiente = 0;
 function ajustarAlto() {
     cancelAnimationFrame(ajustePendiente);
-    ajustePendiente = requestAnimationFrame(() => invoke('ajustar_alto', {alto: document.getElementById('app').offsetHeight}));
+    ajustePendiente = requestAnimationFrame(() => {
+        const menu = document.querySelector('.menu-cuenta');
+        const alto = Math.max($('app').offsetHeight, menu ? menu.getBoundingClientRect().bottom + 16 : 0);
+        invoke('ajustar_alto', {alto});
+    });
 }
 
 function cambiarPestana(nombre, recordar = true) {
@@ -695,15 +723,42 @@ async function restablecer() {
     }
 }
 
-function mostrarAjustes(abrir) {
-    estado.ajustes = abrir;
-    $('principal').hidden = abrir;
-    $('ajustes').hidden = !abrir;
-    $('volver').hidden = !abrir;
-    $('refrescar').hidden = abrir;
-    $('engranaje').hidden = abrir;
-    $('logo-luse').hidden = abrir;
-    $('titulo').textContent = abrir ? TEXTOS.configuracion : TEXTOS.cabecera;
+function pintarInfo() {
+    const info = estado.info;
+    const r = estado.renovar;
+    const cuentas = Object.values(estado.cuentas);
+    $('info-version').textContent = info.version ? TEXTOS.version(info.version) : '';
+    $('fila-closego').hidden = info.closeGo === false;
+    const filas = [
+        ['Close & Go', info.closeGo === false ? TEXTOS.sinTapa : '', info.closeGo === false ? TEXTOS.noDisponible : estado.closeGo ? TEXTOS.activo : TEXTOS.apagado, estado.closeGo],
+        ['Fresh Start', r.activo && r.proximo ? TEXTOS.proximo(cuando(r.proximo)) : '', r.activo ? TEXTOS.activo : TEXTOS.apagado, r.activo === true],
+        [TEXTOS.avisosCelular, '', estado.avisos.activo ? TEXTOS.activos : TEXTOS.apagados, estado.avisos.activo === true],
+        [TEXTOS.inicioWindows, '', estado.prefs.inicio ? TEXTOS.si : TEXTOS.no, estado.prefs.inicio === true],
+        [TEXTOS.comandoLuse, info.terminal ? TEXTOS.escribeLuse : TEXTOS.reinstalar, info.terminal ? TEXTOS.instalado : TEXTOS.noInstalado, info.terminal === true],
+        [TEXTOS.cuentasActivas, '', TEXTOS.deTotal(cuentas.filter(c => c.activa).length, cuentas.length), false],
+    ];
+    $('info-funciones').replaceChildren(...filas.flatMap(([nombre, detalle, valor, activa]) => {
+        const dt = elemento('dt', '', nombre);
+        if (detalle)
+            dt.append(elemento('small', '', detalle));
+        return [dt, elemento('dd', activa ? 'activa' : '', valor)];
+    }));
+}
+
+function mostrarPagina(pagina) {
+    estado.pagina = pagina;
+    cerrarMenuCuenta();
+    for (const id of ['principal', 'ajustes', 'info'])
+        $(id).hidden = id !== pagina;
+    const principal = pagina === 'principal';
+    $('volver').hidden = principal;
+    $('refrescar').hidden = !principal;
+    $('engranaje').hidden = !principal;
+    $('boton-info').hidden = !principal;
+    $('logo-luse').hidden = !principal;
+    $('titulo').textContent = {principal: TEXTOS.cabecera, ajustes: TEXTOS.configuracion, info: TEXTOS.informacion}[pagina];
+    if (pagina === 'info')
+        pintarInfo();
     ajustarAlto();
 }
 
@@ -718,7 +773,7 @@ async function refrescar(forzar) {
 }
 
 async function alMostrar() {
-    mostrarAjustes(false);
+    mostrarPagina('principal');
     estado.closeGo = await invoke('close_go_estado');
     interruptor('closego', estado.closeGo);
     $('icono-closego').classList.toggle('activo', estado.closeGo);
@@ -743,10 +798,17 @@ async function iniciar() {
     $('icono-closego').innerHTML = await invoke('logo', {servicio: 'closego'});
     $('icono-renovar').innerHTML = await invoke('logo', {servicio: 'freshstart'});
     const logoLuse = await invoke('logo', {servicio: 'luse'});
-    $('logo-luse').src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoLuse)}`;
+    $('logo-luse').src = $('logo-info').src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoLuse)}`;
 
-    $('volver').onclick = () => mostrarAjustes(false);
-    $('engranaje').onclick = () => mostrarAjustes(true);
+    $('volver').onclick = () => mostrarPagina('principal');
+    $('engranaje').onclick = () => mostrarPagina('ajustes');
+    $('boton-info').onclick = () => mostrarPagina('info');
+    for (const boton of document.querySelectorAll('[data-enlace]'))
+        boton.onclick = () => invoke('abrir', {destino: boton.dataset.enlace});
+    document.addEventListener('pointerdown', e => {
+        if (!e.target.closest('.menu-cuenta, [aria-haspopup="menu"]'))
+            cerrarMenuCuenta();
+    });
     $('refrescar').onclick = () => refrescar(true);
     $('renovar').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
     $('renovar-config').onclick = () => cambiarRenovar({activo: estado.renovar.activo !== true});
@@ -825,7 +887,7 @@ async function iniciar() {
     };
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape')
-            estado.ajustes ? mostrarAjustes(false) : window.__TAURI__.window.getCurrentWindow().hide();
+            estado.pagina !== 'principal' ? mostrarPagina('principal') : window.__TAURI__.window.getCurrentWindow().hide();
     });
 
     await listen('datos', e => {
@@ -843,6 +905,8 @@ async function iniciar() {
     });
     await listen('mostrar', alMostrar);
 
+    estado.info = await invoke('info');
+    pintarInfo();
     estado.prefs = await invoke('preferencias');
     pintarPreferencias();
     estado.cuentas = await invoke('cuentas');

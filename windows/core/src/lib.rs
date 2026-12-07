@@ -7,4 +7,5 @@ pub mod renovar;
 pub mod rutas;
 pub mod statusline;
 pub mod tarea;
+pub mod terminal;
 pub mod uso;

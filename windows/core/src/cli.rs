@@ -1,4 +1,4 @@
-use crate::{avisos, closego, renovar, statusline, tarea, uso};
+use crate::{avisos, closego, renovar, statusline, tarea, terminal, uso};
 use serde_json::{json, Value};
 
 pub fn ejecutar(args: &[String]) -> Option<i32> {
@@ -62,10 +62,17 @@ pub fn ejecutar(args: &[String]) -> Option<i32> {
         println!("{}", serde_json::to_string(&datos).unwrap_or_default());
         return Some(0);
     }
+    let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    if tiene("--instalar-cli") {
+        return Some(if carpeta.is_some_and(|dir| terminal::instalar(&dir)) { 0 } else { 1 });
+    }
     if tiene("--desinstalar") {
         closego::desactivar();
         tarea::armar(None);
         let _ = statusline::desinstalar();
+        if let Some(dir) = carpeta {
+            terminal::desinstalar(&dir);
+        }
         return Some(0);
     }
     None

@@ -42,6 +42,11 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: windows
+      - name: Compilar luse para la terminal
+        run: |
+          cargo build -p luse-cli --release --locked --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force app/binaries | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/luse-cli.exe app/binaries/luse-cli-x86_64-pc-windows-msvc.exe
       - run: cargo test -p luse-core --locked
       - run: cargo clippy --workspace --locked
       - name: Compilar instalador

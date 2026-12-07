@@ -112,6 +112,24 @@ const TEXTOS = {
         restablecerAviso: 'Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.',
         restar: 'Restar una hora',
         sumar: 'Sumar una hora',
+        informacion: 'Información',
+        version: v => `Versión ${v}`,
+        funciones: 'Funciones',
+        activo: 'Activo',
+        apagado: 'Apagado',
+        activos: 'Activos',
+        apagados: 'Apagados',
+        noDisponible: 'No disponible',
+        sinTapa: 'Tu equipo no tiene tapa',
+        avisosCelular: 'Avisos al celular',
+        comandoLuse: 'Comando luse',
+        instalado: 'Instalado',
+        escribeLuse: 'Escribe luse en la terminal',
+        cuentasActivas: 'Cuentas activas',
+        deTotal: (a, t) => `${a} de ${t}`,
+        creditos: 'Créditos',
+        creador: 'Creador de LUSE',
+        portafolio: 'Portafolio',
     },
     en: {
         cabecera: 'LUSE',
@@ -200,6 +218,24 @@ const TEXTOS = {
         restablecerAviso: 'Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.',
         restar: 'One hour earlier',
         sumar: 'One hour later',
+        informacion: 'About',
+        version: v => `Version ${v}`,
+        funciones: 'Features',
+        activo: 'On',
+        apagado: 'Off',
+        activos: 'On',
+        apagados: 'Off',
+        noDisponible: 'Not available',
+        sinTapa: 'Your computer has no lid',
+        avisosCelular: 'Phone alerts',
+        comandoLuse: 'luse command',
+        instalado: 'Installed',
+        escribeLuse: 'Type luse in the terminal',
+        cuentasActivas: 'Active accounts',
+        deTotal: (a, t) => `${a} of ${t}`,
+        creditos: 'Credits',
+        creador: 'Creator of LUSE',
+        portafolio: 'Portfolio',
     },
 };
 const T = TEXTOS[GLib.get_language_names()[0]?.startsWith('es') ? 'es' : 'en'];
@@ -312,10 +348,66 @@ function toneClass(value) {
     return 'luse-accent';
 }
 
+const ENLACES = {github: 'https://github.com/aleff-eco', portafolio: 'https://www.devaleff.com/'};
+
+const CapaMenu = GObject.registerClass(
+class LuseCapaMenu extends St.Widget {
+    _init() {
+        super._init({x_expand: true, visible: false});
+        this.ancla = null;
+        this.contenido = null;
+    }
+
+    mostrar(ancla, contenido) {
+        this.destroy_all_children();
+        this.ancla = ancla;
+        this.contenido = contenido;
+        if (contenido)
+            this.add_child(contenido);
+        this.visible = Boolean(contenido);
+        this.queue_relayout();
+    }
+
+    vfunc_get_preferred_width(_altura) {
+        return [0, 0];
+    }
+
+    vfunc_get_preferred_height(_ancho) {
+        return [0, 0];
+    }
+
+    vfunc_allocate(caja) {
+        this.set_allocation(caja);
+        const hijo = this.contenido;
+        if (!hijo || !this.ancla)
+            return;
+        const [, ancho] = hijo.get_preferred_width(-1);
+        const [, alto] = hijo.get_preferred_height(ancho);
+        const [ax, ay] = this.ancla.get_transformed_position();
+        const [aw, ah] = this.ancla.get_transformed_size();
+        const [cx, cy] = this.get_transformed_position();
+        const [, py] = this.get_parent().get_transformed_position();
+        let fondo = this.get_parent();
+        while (fondo && !fondo.has_style_class_name?.('popup-menu-content'))
+            fondo = fondo.get_parent();
+        const margen = fondo ? fondo.get_theme_node().get_padding(St.Side.BOTTOM) : 0;
+        const x = Math.round(ax + aw - ancho - cx);
+        let y = Math.round(ay + ah - cy);
+        if (y + alto > margen && ay - cy - alto >= py - cy)
+            y = Math.round(ay - cy - alto);
+        hijo.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + ancho, y2: y + alto}));
+    }
+});
+
 const UsageIndicator = GObject.registerClass(
 class UsageIndicator extends PanelMenu.Button {
-    _init() {
+    _init(version) {
         super._init(0.0, T.cabecera);
+        this._version = version;
+        this._vista = 'main';
+        this._infoItems = [];
+        this._buildingInfo = false;
+        this._closeGoDisponible = true;
         this._refreshing = false;
         this._forcePending = false;
         this._stopped = false;
@@ -390,11 +482,23 @@ class UsageIndicator extends PanelMenu.Button {
         this._buildingSettings = true;
         this._createSettings();
         this._buildingSettings = false;
-        this._showSettings(false);
+        this._buildingInfo = true;
+        this._createInfo();
+        this._buildingInfo = false;
+        this._capa = new CapaMenu();
+        this.menu.box.add_child(this._capa);
+        this._connect(this.menu.actor, 'captured-event', (_actor, event) => {
+            if (this._menuCuenta && event.type() === Clutter.EventType.BUTTON_PRESS &&
+                !this._capa.contains(event.get_source()) && !this._capa.ancla?.contains(event.get_source()))
+                this._cerrarMenuCuenta();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._showView('main');
+        this._consultarCloseGo();
         this._connect(this.menu, 'open-state-changed', (_menu, isOpen) => {
             if (!isOpen) {
                 this._stopSampling();
-                this._showSettings(false);
+                this._showView('main');
                 return;
             }
             this._readMenuBackground();
@@ -477,6 +581,8 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(item);
         if (this._buildingSettings)
             this._settingsItems.push(item);
+        if (this._buildingInfo)
+            this._infoItems.push(item);
         return item;
     }
 
@@ -489,9 +595,10 @@ class UsageIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'luse-title',
         });
-        this._backButton = this._createIconButton('go-previous-symbolic', T.volver, () => this._showSettings(false));
+        this._backButton = this._createIconButton('go-previous-symbolic', T.volver, () => this._showView('main'));
         this._refreshButton = this._createIconButton('view-refresh-symbolic', T.actualizar, () => this.refresh(true));
-        this._settingsButton = this._createIconButton('emblem-system-symbolic', T.configuracion, () => this._showSettings(true));
+        this._infoButton = this._createIconButton('help-about-symbolic', T.informacion, () => this._showView('info'));
+        this._settingsButton = this._createIconButton('emblem-system-symbolic', T.configuracion, () => this._showView('settings'));
         this._logo = new St.Icon({
             gicon: icono('luse'),
             icon_size: PANEL_LOGO_SIZE,
@@ -502,6 +609,7 @@ class UsageIndicator extends PanelMenu.Button {
         row.add_child(this._logo);
         row.add_child(this._title);
         row.add_child(this._refreshButton);
+        row.add_child(this._infoButton);
         row.add_child(this._settingsButton);
         item.add_child(row);
     }
@@ -857,6 +965,8 @@ class UsageIndicator extends PanelMenu.Button {
         if (!this._accountsBox)
             return;
         this._accountsBox.destroy_all_children();
+        let anclaMenu = null;
+        let menuFlotante = null;
         const ids = Object.keys(this._cuentas);
         const activas = ids.filter(id => this._cuentas[id].activa !== false).length;
         for (const [indice, id] of ids.entries()) {
@@ -920,6 +1030,8 @@ class UsageIndicator extends PanelMenu.Button {
                 this._confirmarCuenta = null;
                 this._syncCuentas();
             });
+            if (this._menuCuenta === id)
+                anclaMenu = mas;
             line.add_child(mas);
             fila.add_child(line);
 
@@ -948,7 +1060,9 @@ class UsageIndicator extends PanelMenu.Button {
                 entry.clutter_text.set_selection(0, -1);
             };
             if (this._menuCuenta === id) {
-                const menu = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-account-menu'});
+                const menu = new St.BoxLayout({vertical: true, style_class: 'luse-account-menu'});
+                if (this._menuBackground)
+                    menu.set_style(`background-color: ${this._menuBackground};`);
                 const opcion = (icon, texto, cb, activo = true) => {
                     const contenido = new St.BoxLayout({x_expand: true, style_class: 'luse-account-menu-item-box'});
                     contenido.add_child(new St.Icon({icon_name: icon, icon_size: 16, y_align: Clutter.ActorAlign.CENTER}));
@@ -976,7 +1090,7 @@ class UsageIndicator extends PanelMenu.Button {
                     this._confirmarCuenta = id;
                     this._syncCuentas();
                 });
-                fila.add_child(menu);
+                menuFlotante = menu;
             }
 
             if (this._confirmarCuenta === id) {
@@ -1005,6 +1119,14 @@ class UsageIndicator extends PanelMenu.Button {
                 renombrar();
             }
         }
+        this._capa?.mostrar(anclaMenu, menuFlotante);
+    }
+
+    _cerrarMenuCuenta() {
+        if (!this._menuCuenta)
+            return;
+        this._menuCuenta = null;
+        this._syncCuentas();
     }
 
     _ordenar(ids, origen, destino) {
@@ -1397,7 +1519,31 @@ class UsageIndicator extends PanelMenu.Button {
         this._avisosBox.add_child(eventoFila);
         destino.add_child(this._avisosBox);
 
-        destino = general;
+        item.add_child(box);
+    }
+
+    _createInfo() {
+        const item = this._createStaticItem('luse-settings-item');
+        const box = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-settings'});
+        const section = text => {
+            const label = new St.Label({text, style_class: 'luse-section'});
+            label.opacity = 153;
+            box.add_child(label);
+        };
+        const marca = new St.BoxLayout({x_expand: true, style_class: 'luse-info-brand'});
+        marca.add_child(new St.Icon({gicon: icono('luse'), icon_size: MENU_INDICATOR_SIZE, y_align: Clutter.ActorAlign.CENTER}));
+        const nombre = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        nombre.add_child(new St.Label({text: 'LUSE', style_class: 'luse-close-go-title'}));
+        const version = new St.Label({text: this._version ? T.version(this._version) : '', style_class: 'luse-note'});
+        version.opacity = 178;
+        nombre.add_child(version);
+        marca.add_child(nombre);
+        box.add_child(marca);
+
+        section(T.funciones);
+        this._infoBox = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-info-list'});
+        box.add_child(this._infoBox);
+
         section(T.restablecer);
         const reset = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
         this._resetHelp = new St.Label({text: T.restablecerAyuda, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'luse-note'});
@@ -1413,8 +1559,83 @@ class UsageIndicator extends PanelMenu.Button {
         this._connect(this._resetButton, 'clicked', () => this._pressReset());
         reset.add_child(this._resetHelp);
         reset.add_child(this._resetButton);
-        destino.add_child(reset);
+        box.add_child(reset);
+
+        section(T.creditos);
+        const quien = new St.BoxLayout({vertical: true, x_expand: true});
+        quien.add_child(new St.Label({text: 'Aleff Espinosa Cordova', style_class: 'luse-close-go-title'}));
+        const rol = new St.Label({text: T.creador, style_class: 'luse-note'});
+        rol.opacity = 178;
+        quien.add_child(rol);
+        box.add_child(quien);
+        const autor = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row luse-info-links'});
+        for (const [clave, texto] of [['github', 'GitHub'], ['portafolio', T.portafolio]]) {
+            const enlace = new St.Button({label: texto, can_focus: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'luse-chip luse-chip-wide'});
+            this._connect(enlace, 'clicked', () => {
+                this.menu.close();
+                Gio.AppInfo.launch_default_for_uri(ENLACES[clave], null);
+            });
+            autor.add_child(enlace);
+        }
+        box.add_child(autor);
         item.add_child(box);
+    }
+
+    _syncInfo() {
+        if (!this._infoBox)
+            return;
+        this._infoBox.destroy_all_children();
+        const cuentas = Object.values(this._cuentas ?? {});
+        const filas = [
+            [T.closeGo, this._closeGoDisponible ? '' : T.sinTapa,
+                !this._closeGoDisponible ? T.noDisponible : this._closeGo ? T.activo : T.apagado, this._closeGo],
+            [T.autoInicio, this._renovar.activo && this._renovar.proximo ? T.proximo(formatWhen(this._renovar.proximo)) : '',
+                this._renovar.activo ? T.activo : T.apagado, this._renovar.activo === true],
+            [T.avisosCelular, '', this._avisos.activo ? T.activos : T.apagados, this._avisos.activo === true],
+            [T.comandoLuse, T.escribeLuse, T.instalado, true],
+            [T.cuentasActivas, '', T.deTotal(cuentas.filter(c => c.activa !== false).length, cuentas.length), false],
+        ];
+        for (const [nombre, detalle, valor, activa] of filas) {
+            const fila = new St.BoxLayout({x_expand: true, style_class: 'luse-info-row'});
+            const izquierda = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            izquierda.add_child(new St.Label({text: nombre}));
+            if (detalle) {
+                const nota = new St.Label({text: detalle, style_class: 'luse-note'});
+                nota.opacity = 178;
+                izquierda.add_child(nota);
+            }
+            fila.add_child(izquierda);
+            const estado = new St.Label({text: valor, y_align: Clutter.ActorAlign.CENTER, style_class: activa ? 'luse-note luse-accent' : 'luse-note'});
+            if (!activa)
+                estado.opacity = 178;
+            fila.add_child(estado);
+            this._infoBox.add_child(fila);
+        }
+    }
+
+    _consultarCloseGo() {
+        let process;
+        try {
+            process = Gio.Subprocess.new([this._closeGoExecutable(), 'soporte'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (error) {
+            console.error(`${T.closeGo}: ${error.message}`);
+            return;
+        }
+        this._extraProcesses.add(process);
+        process.communicate_utf8_async(null, this._cancellable, (source, result) => {
+            try {
+                const [, stdout] = source.communicate_utf8_finish(result);
+                if (!this._stopped && source.get_successful()) {
+                    this._closeGoDisponible = stdout.trim() !== 'sin-tapa';
+                    this._showView(this._vista);
+                }
+            } catch (error) {
+                if (!this._stopped)
+                    console.error(`${T.closeGo}: ${error.message}`);
+            } finally {
+                this._extraProcesses.delete(source);
+            }
+        });
     }
 
     _setResetConfirm(confirm) {
@@ -1495,21 +1716,29 @@ class UsageIndicator extends PanelMenu.Button {
         return Number.isInteger(this._renovar.hasta) ? this._renovar.hasta : 24;
     }
 
-    _showSettings(open) {
-        this._settingsOpen = open;
+    _showView(vista) {
+        this._vista = vista;
+        const main = vista === 'main';
+        this._settingsOpen = !main;
+        this._cerrarMenuCuenta();
         for (const item of this._mainItems)
-            item.visible = !open;
+            item.visible = main && (item !== this._closeGoItem || this._closeGoDisponible);
         for (const item of this._settingsItems)
-            item.visible = open;
-        this._backButton.visible = open;
-        this._refreshButton.visible = !open;
-        this._settingsButton.visible = !open;
-        this._title.text = open ? T.configuracion : T.cabecera;
-        this._logo.visible = !open;
+            item.visible = vista === 'settings';
+        for (const item of this._infoItems)
+            item.visible = vista === 'info';
+        this._backButton.visible = !main;
+        this._refreshButton.visible = main;
+        this._infoButton.visible = main;
+        this._settingsButton.visible = main;
+        this._title.text = {main: T.cabecera, settings: T.configuracion, info: T.informacion}[vista];
+        this._logo.visible = main;
         this._syncServiceActors();
         this._syncResources();
-        if (open)
+        if (vista === 'settings')
             this._syncRenovar();
+        if (vista === 'info')
+            this._syncInfo();
     }
 
     _setStepperEnabled(button, enabled) {
@@ -2225,7 +2454,7 @@ class UsageIndicator extends PanelMenu.Button {
 
 export default class LuseExtension extends Extension {
     enable() {
-        this._indicator = new UsageIndicator();
+        this._indicator = new UsageIndicator(this.metadata?.['version-name'] ?? '');
         Main.panel.addToStatusArea(this.uuid, this._indicator);
         this._indicator.refresh();
         this._refreshTimeoutId = GLib.timeout_add_seconds(

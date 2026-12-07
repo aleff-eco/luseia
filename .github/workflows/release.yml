@@ -43,6 +43,12 @@ jobs:
           workspaces: windows
       - run: cargo test -p luse-core --locked
         working-directory: windows
+      - name: Compilar luse para la terminal
+        working-directory: windows
+        run: |
+          cargo build -p luse-cli --release --locked --target ${{ matrix.target }}
+          New-Item -ItemType Directory -Force app/binaries | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/luse-cli.exe app/binaries/luse-cli-${{ matrix.target }}.exe
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
