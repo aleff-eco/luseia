@@ -103,9 +103,19 @@ fn crear_bandeja(app: &AppHandle, id: &str, servicio: &str) -> tauri::Result<()>
 }
 
 fn texto_bandeja(detalle: &cuentas::Detalle, d: Option<&uso::Datos>) -> String {
+    let es = avisos::es_espanol();
     let titulo = if d.is_some_and(|datos| datos.multiple) { format!("{} · {}", detalle.servicio, detalle.iniciales) } else { detalle.servicio.clone() };
-    let pct = d.and_then(|datos| datos.sesion).map(|x| format!("{} %", x.round())).unwrap_or_else(|| "–".into());
-    format!("{titulo} — {pct}")
+    let pct = |v: Option<f64>| v.map(|x| if es { format!("{} %", x.round()) } else { format!("{}%", x.round()) }).unwrap_or_else(|| "–".into());
+    let hora = d.and_then(|datos| datos.reinicio).and_then(renovar::fecha).map(|t| t.format("%H:%M").to_string());
+    let sesion = d.and_then(|datos| datos.sesion);
+    let semana = d.and_then(|datos| datos.semana);
+    let (sesion_txt, semana_txt, reinicia) = if es { ("Sesión", "Semana", "se reinicia a las") } else { ("Session", "Week", "resets at") };
+    let mut texto = format!("{titulo}\n{sesion_txt} {}", pct(sesion));
+    if let Some(hora) = hora {
+        texto.push_str(&format!(" · {reinicia} {hora}"));
+    }
+    texto.push_str(&format!("\n{semana_txt} {}", pct(semana)));
+    texto
 }
 
 fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) {

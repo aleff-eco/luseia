@@ -653,7 +653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -784,7 +784,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2146,7 +2146,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luse"
-version = "1.2.3"
+version = "1.3.0"
 dependencies = [
  "luse-core",
  "resvg",
@@ -2161,13 +2161,14 @@ dependencies = [
 
 [[package]]
 name = "luse-core"
-version = "1.2.3"
+version = "1.3.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
  "dirs 7.0.0",
  "getrandom 0.2.17",
  "indexmap 2.14.2",
+ "qrcode",
  "serde",
  "serde_json",
  "ureq",
@@ -2852,6 +2853,12 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quick-error"

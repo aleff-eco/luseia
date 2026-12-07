@@ -31,7 +31,7 @@ PlasmoidItem {
     readonly property bool libre: Plasmoid.configuration.libre
     readonly property var metricas: [["cpu", "CPU", Plasmoid.configuration.verCpu], ["ram", "RAM", Plasmoid.configuration.verRam], ["gpu", "GPU", Plasmoid.configuration.verGpu]]
     readonly property var visibles: metricas.filter(m => m[2]).map(m => m[0])
-    readonly property string iconos: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/ai-uso/iconos/"
+    readonly property string iconos: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/luse/iconos/"
     readonly property color texto: Kirigami.Theme.textColor
     readonly property color pista: Qt.rgba(texto.r, texto.g, texto.b, 0.12)
     readonly property int duracion: Kirigami.Units.longDuration
@@ -65,11 +65,11 @@ PlasmoidItem {
     }
     function actualizar(forzar) {
         cargando = true
-        exe.connectSource("$HOME/.local/bin/ai-uso --json" + (forzar ? " --forzar" : "") + " --t" + Date.now())
+        exe.connectSource("$HOME/.local/bin/luse --json" + (forzar ? " --forzar" : "") + " --t" + Date.now())
         exe.connectSource("$HOME/.local/bin/close-go estado --t" + Date.now())
     }
     function ai(args) {
-        exe.connectSource("$HOME/.local/bin/ai-uso " + args + " --t" + Date.now())
+        exe.connectSource("$HOME/.local/bin/luse " + args + " --t" + Date.now())
     }
     function json(cambios) {
         return "'" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'"
@@ -1215,13 +1215,49 @@ PlasmoidItem {
                                 onClicked: { tema.selectAll(); tema.copy(); tema.deselect(); root.prueba = root.t("Copiado", "Copied"); limpiarPrueba.restart() }
                                 PlasmaComponents.ToolTip { text: copiarTema.text }
                             }
+                            PlasmaComponents.ToolButton {
+                                id: verQr
+                                visible: (root.avisos.qr || []).length > 0
+                                checkable: true
+                                icon.name: "view-barcode-qr-symbolic"
+                                display: PlasmaComponents.AbstractButton.IconOnly
+                                text: root.t("Mostrar QR", "Show QR")
+                                PlasmaComponents.ToolTip { text: verQr.text }
+                            }
                             PlasmaComponents.Button {
                                 text: root.t("Probar", "Test")
                                 onClicked: root.ai("--avisos-probar")
                             }
                         }
+                        Rectangle {
+                            readonly property var filas: root.avisos.qr || []
+                            visible: verQr.checked && filas.length > 0
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 8
+                            Layout.preferredHeight: Layout.preferredWidth
+                            radius: Kirigami.Units.cornerRadius
+                            color: "white"
+                            Canvas {
+                                anchors.fill: parent
+                                property var filas: parent.filas
+                                onFilasChanged: requestPaint()
+                                onWidthChanged: requestPaint()
+                                onVisibleChanged: requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.reset()
+                                    const lado = filas.length + 4, celda = width / lado
+                                    ctx.fillStyle = "black"
+                                    for (let y = 0; y < filas.length; y++)
+                                        for (let x = 0; x < filas[y].length; x++)
+                                            if (filas[y][x] === "1")
+                                                ctx.fillRect(Math.floor((x + 2) * celda), Math.floor((y + 2) * celda), Math.ceil(celda), Math.ceil(celda))
+                                }
+                            }
+                        }
                         PlasmaComponents.Label {
-                            text: root.prueba || root.t("Instala ntfy en tu celular y suscríbete a este tema.", "Install ntfy on your phone and subscribe to this topic.")
+                            text: root.prueba || (verQr.checked ? root.t("Escanéalo con la cámara del celular para abrir el tema y suscribirte en ntfy.", "Scan it with your phone camera to open the topic and subscribe in ntfy.")
+                                : root.t("Instala ntfy en tu celular y suscríbete a este tema.", "Install ntfy on your phone and subscribe to this topic."))
                             font: Kirigami.Theme.smallFont
                             opacity: 0.7
                             wrapMode: Text.WordWrap

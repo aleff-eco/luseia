@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-import base64, fcntl, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, time, urllib.error, urllib.request
+import base64, fcntl, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
 HOME = os.path.expanduser("~")
-CACHE = os.path.join(HOME, ".cache", "ai-uso.json")
-LOCAL = os.path.join(HOME, ".cache", "ai-uso-claude-code.json")
+CACHE = os.path.join(HOME, ".cache", "luse", "uso.json")
+LOCAL = os.path.join(HOME, ".cache", "luse", "claude-code.json")
 INTERVALO, INTERVALO_FORZADO, LOCAL_VIGENTE, VIEJO = 300, 60, 600, 900
 CARPETA = {"Claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"),
            "Codex": os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")}
@@ -16,8 +16,8 @@ SERVICIOS = os.path.join(XDG_CONFIG, "luse", "servicios.json")
 CUENTAS = os.path.join(XDG_CONFIG, "luse", "cuentas.json")
 AVISOS = os.path.join(XDG_CONFIG, "luse", "avisos.json")
 AVISOS_ESTADO = os.path.join(HOME, ".cache", "luse", "avisos.json")
-ESTADO = os.path.join(HOME, ".cache", "ai-uso-renovar.json")
-RECURSOS = os.path.join(HOME, ".cache", "ai-uso-recursos.json")
+ESTADO = os.path.join(HOME, ".cache", "luse", "renovar.json")
+RECURSOS = os.path.join(HOME, ".cache", "luse", "recursos.json")
 PING = os.path.join(HOME, ".cache", "luse", "ping")
 UNIDADES = os.path.join(XDG_CONFIG, "systemd", "user")
 DEMONIO = os.path.join(HOME, ".cache", "luse", "demonio.pid")
@@ -66,7 +66,7 @@ def iso(t):
 
 
 def get(url, headers):
-    req = urllib.request.Request(url, headers={"User-Agent": "ai-uso/1", **headers})
+    req = urllib.request.Request(url, headers={"User-Agent": "luse/1", **headers})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.load(r)
 
@@ -229,7 +229,7 @@ def predeterminada(c):
 
 
 def local_de(cid):
-    return LOCAL if cid == "Claude" else os.path.join(HOME, ".cache", f"ai-uso-claude-code-{cid}.json")
+    return LOCAL if cid == "Claude" else os.path.join(HOME, ".cache", "luse", f"claude-code-{cid}.json")
 
 
 def lista_cuentas():
@@ -601,7 +601,7 @@ def renovar():
                 fallos, res = e.get("fallos", 0), ping(c, cfg)
                 anotar(estado, nombre, res, time.time())
                 etiqueta = info[nombre]["etiqueta"]
-                avisos += con_estado_avisos(lambda ea: avisos_ping(etiqueta, res, fallos, t, cfg, time.time(), ea))
+                avisos += con_estado_avisos(lambda ea: avisos_ping(etiqueta, res, fallos, cfg, time.time(), ea))
                 t = momento(cfg, datos.get(nombre, {}), e, time.time())
             if t is not None:
                 proximos.append(t)
@@ -661,8 +661,13 @@ def tx(es, en):
     return es if IDIOMA.startswith("es") else en
 
 
-def aviso(titulos, mensajes, prioridad, tag):
-    return {"title": tx(*titulos), "message": tx(*mensajes), "priority": prioridad, "tags": [tag]}
+def nombre_dia(d):
+    return tx(("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"),
+              ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"))[d]
+
+
+def aviso(titulos, mensajes, prioridad):
+    return {"title": tx(*titulos), "message": tx(*mensajes), "priority": prioridad}
 
 
 def hm(ts):
@@ -707,7 +712,8 @@ def avisos_validar(cambios, cfg):
 def avisos_estado():
     cfg = avisos_config()
     return {**{k: cfg[k] for k in ("activo", "servidor", "tema", "umbrales", "eventos")}, "token": bool(cfg["token"]),
-            "enlace": f"{cfg['servidor']}/{cfg['tema']}" if cfg["tema"] else None}
+            "enlace": f"{cfg['servidor']}/{cfg['tema']}" if cfg["tema"] else None,
+            "qr": qr_filas(f"{cfg['servidor']}/{cfg['tema']}") if cfg["tema"] else []}
 
 
 def avisos_cambiar(cambios):
@@ -727,13 +733,12 @@ def avisos_cambiar(cambios):
 
 
 def aviso_prueba():
-    return aviso(("LUSE conectado", "LUSE connected"),
-                 ("Así se verán tus avisos.", "This is how your alerts will look."), 3, "white_check_mark")
+    return aviso(("Los avisos de LUSE están activos", "LUSE alerts are active"),
+                 ("Aquí te avisaremos sobre tu uso y Fresh Start.", "We'll notify you here about your usage and Fresh Start."), 3)
 
 
 def publicar(aviso, cfg):
-    cuerpo = {"topic": cfg["tema"], "icon": ICONO, **aviso,
-              "tags": aviso.get("tags", []) + [socket.gethostname().split(".")[0]]}
+    cuerpo = {"topic": cfg["tema"], "icon": ICONO, **aviso, "tags": [socket.gethostname().split(".")[0]]}
     cabeceras = {"Content-Type": "application/json", "User-Agent": "luse"}
     if cfg["token"]:
         cabeceras["Authorization"] = "Bearer " + cfg["token"]
@@ -774,39 +779,43 @@ def con_estado_avisos(fn):
 
 def aviso_estado_renovar(cfg):
     if cfg["activo"]:
-        letras = DIAS if IDIOMA.startswith("es") else "MTWTFSS"
-        dias = " ".join(letras[d] for d in cfg["dias"])
-        return aviso(("Fresh Start activado", "Fresh Start on"),
-                     (f"Tus fresh inician a las {horario(cfg)} ({dias}).", f"Your fresh starts begin at {horario(cfg)} ({dias})."),
-                     3, "alarm_clock")
+        es = IDIOMA.startswith("es")
+        elegidos = [nombre_dia(d) for d in cfg["dias"]]
+        seguidos = len(cfg["dias"]) > 1 and cfg["dias"] == list(range(cfg["dias"][0], cfg["dias"][-1] + 1))
+        if seguidos:
+            dias = f"de {elegidos[0]} a {elegidos[-1]}" if es else f"{elegidos[0]} through {elegidos[-1]}"
+        elif len(elegidos) > 1:
+            dias = ", ".join(elegidos[:-1]) + (" y " if es else " and ") + elegidos[-1]
+        else:
+            dias = elegidos[0] if elegidos else ""
+        inicio = f"{cfg['desde']:02}:00"
+        mensaje = (f"{dias.capitalize()} desde las {inicio}." if dias else f"Desde las {inicio}.") if es else (f"{dias} from {inicio}." if dias else f"From {inicio}.")
+        return aviso(("Fresh Start activado", "Fresh Start on"), (mensaje,) * 2, 3)
     return aviso(("Fresh Start desactivado", "Fresh Start off"),
-                 ("Ya no se iniciarán tus ventanas automáticamente.", "Your windows will no longer start automatically."),
-                 2, "alarm_clock")
+                 ("Las ventanas ya no se iniciarán automáticamente.", "Windows will no longer start automatically."), 2)
 
 
 def aviso_close_go(activo):
     if activo:
         return aviso(("Close & Go activado", "Close & Go on"),
-                     ("Puedes cerrar la tapa: tus agentes siguen trabajando.", "You can close the lid: your agents keep working."), 3, "laptop")
+                     ("Puedes cerrar la tapa. Los agentes seguirán trabajando.", "You can close the lid. Agents will keep working."), 3)
     return aviso(("Close & Go desactivado", "Close & Go off"),
-                 ("El equipo vuelve a suspenderse al cerrar la tapa.", "Closing the lid suspends the computer again."), 2, "laptop")
+                 ("El equipo vuelve a suspenderse al cerrar la tapa.", "Closing the lid suspends the computer again."), 2)
 
 
-def avisos_ping(nombre, res, fallos_previos, programado, cfg, ahora, estado):
+def avisos_ping(nombre, res, fallos_previos, cfg, ahora, estado):
     avisos = []
     if res["ok"]:
         fin = res.get("reinicio") or ahora + VENTANA
-        mensaje = tx(f"Tu fresh de las {hm(fin - VENTANA)} se realizó correctamente. Se reinicia a las {hm(fin)}.",
-                     f"Your {hm(fin - VENTANA)} fresh start worked. It resets at {hm(fin)}.")
+        mensaje = tx(f"Disponible hasta las {hm(fin)}.", f"Available until {hm(fin)}.")
         hoy = datetime.fromtimestamp(ahora).strftime("%Y-%m-%d")
         if estado.get("dia") != hoy:
             estado["dia"] = hoy
             mensaje += "\n" + tx("Hoy: ", "Today: ") + horario(cfg, datetime.fromtimestamp(ahora))
-        avisos.append(("fresh", aviso((f"Fresh Start · {nombre}",) * 2, (mensaje,) * 2, 3, "fire")))
+        avisos.append(("fresh", aviso((f"{nombre}: ventana iniciada", f"{nombre}: window started"), (mensaje,) * 2, 3)))
     elif fallos_previos == 0:
-        avisos.append(("fallo", aviso((f"Fresh Start falló · {nombre}", f"Fresh Start failed · {nombre}"),
-                                      (f"No se pudo iniciar tu ventana de las {hm(programado)}. LUSE lo reintentará.",
-                                       f"Couldn't start your {hm(programado)} window. LUSE will retry."), 4, "warning")))
+        avisos.append(("fallo", aviso((f"No se pudo iniciar la ventana de {nombre}", f"Couldn't start the {nombre} window"),
+                                      ("LUSE lo volverá a intentar en unos minutos.", "LUSE will try again in a few minutes."), 4)))
     return avisos
 
 
@@ -827,9 +836,8 @@ def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
         vencida = d.get("codigo") in (401, 403) and d.get("fallo", 0) > d.get("actualizado", 0)
         marcas = estado.setdefault("sesion", {})
         if vencida and not marcas.get(nombre):
-            avisos.append(("sesion", aviso((f"Sesión vencida · {etiqueta}", f"Session expired · {etiqueta}"),
-                                           ("Inicia sesión de nuevo para ver tu uso y seguir con Fresh Start.",
-                                            "Sign in again to see your usage and keep Fresh Start working."), 4, "key")))
+            avisos.append(("sesion", aviso((f"Vuelve a iniciar sesión en {etiqueta}", f"Sign in to {etiqueta} again"),
+                                           (f"Ejecuta luse login {nombre}.", f"Run luse login {nombre}."), 4)))
         marcas[nombre] = vencida
 
         for clave, umbrales, campo, reinicio, margen in (
@@ -845,16 +853,17 @@ def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
             if previo is None or actual <= base:
                 continue
             if clave == "uso":
-                titulo = tx(f"{etiqueta} llegó al límite", f"{etiqueta} hit its limit") if actual >= 100 \
-                    else tx(f"{etiqueta} al {actual} %", f"{etiqueta} at {actual}%")
-                avisos.append(("uso", aviso((titulo,) * 2,
-                                            (f"Sesión al {actual} %. Se reinicia a las {hm(r)}.", f"Session at {actual}%. Resets at {hm(r)}."),
-                                            5 if actual >= 100 else 4 if actual >= 95 else 3,
-                                            "rotating_light" if actual >= 100 else "chart_with_upwards_trend")))
+                limite = actual >= 100
+                titulo = tx(f"{etiqueta} alcanzó el límite", f"{etiqueta} reached the limit") if limite else \
+                    tx(f"{etiqueta} usó el {actual} % de la sesión", f"{etiqueta} used {actual}% of the session")
+                mensaje = tx(f"Podrás usarlo de nuevo a las {hm(r)}.", f"You can use it again at {hm(r)}.") if limite else \
+                    tx(f"Se restablece a las {hm(r)}.", f"Resets at {hm(r)}.")
+                avisos.append(("uso", aviso((titulo,) * 2, (mensaje,) * 2, 5 if limite else 3)))
             else:
-                cuando_ = datetime.fromtimestamp(r).strftime("%a %H:%M")
-                avisos.append(("uso", aviso((f"{etiqueta}: semana al {actual} %", f"{etiqueta}: week at {actual}%"),
-                                            (f"Se reinicia el {cuando_}.", f"Resets {cuando_}."), 4, "calendar")))
+                fecha_ = datetime.fromtimestamp(r)
+                cuando_ = tx(f"{nombre_dia(fecha_.weekday())} a las {fecha_:%H:%M}", f"{nombre_dia(fecha_.weekday())} at {fecha_:%H:%M}")
+                avisos.append(("uso", aviso((f"{etiqueta} usó el {actual} % de la semana", f"{etiqueta} used {actual}% of the week"),
+                                            (f"Se restablece el {cuando_}.", f"Resets {cuando_}."), 3)))
 
         listos = estado.setdefault("listo", {})
         for r in {p.get("reinicio"), d.get("reinicio")}:
@@ -862,9 +871,8 @@ def avisos_uso(cfg, estado, prev, datos, fresh, ahora):
                 continue
             listos[nombre] = r
             if not lo_inicia_fresh(nombre, r, fresh):
-                avisos.append(("listo", aviso((f"Tu refresco está listo · {etiqueta}", f"Your refresh is ready · {etiqueta}"),
-                                             ("Tu ventana de 5 horas se reinició: vuelves a tener el 100 %.",
-                                              "Your 5-hour window reset: you're back to 100%."), 3, "sparkles")))
+                avisos.append(("listo", aviso((f"{etiqueta} ya está disponible", f"{etiqueta} is available again"),
+                                             ("Se restableció tu límite de sesión.", "Your session limit has reset."), 3)))
     return avisos
 
 
@@ -906,15 +914,15 @@ def comando_avisos(args):
         elif accion not in (None, "probar", "test"):
             raise ValueError
     except ValueError:
-        print("Uso: ai-uso avisos [on|off|probar] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] "
-              f"[--eventos {','.join(EVENTOS)}]" if es else "Usage: ai-uso avisos [on|off|test] [--servidor URL] "
+        print("Uso: luse avisos [on|off|probar] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] "
+              f"[--eventos {','.join(EVENTOS)}]" if es else "Usage: luse avisos [on|off|test] [--servidor URL] "
               f"[--tema X] [--token X] [--umbrales 80,95,100] [--eventos {','.join(EVENTOS)}]", file=sys.stderr)
         return 2
     e = avisos_cambiar(cambios) if cambios else avisos_estado()
     if accion in ("probar", "test"):
         cfg = avisos_config()
         if not cfg["tema"]:
-            print("Activa los avisos primero: ai-uso avisos on" if es else "Turn alerts on first: ai-uso avisos on",
+            print("Activa los avisos primero: luse avisos on" if es else "Turn alerts on first: luse avisos on",
                   file=sys.stderr)
             return 1
         ok = publicar(aviso_prueba(), cfg)
@@ -925,7 +933,10 @@ def comando_avisos(args):
     print(("Avisos: " + ("activos" if e["activo"] else "apagados")) if es else ("Alerts: " + ("on" if e["activo"] else "off")))
     if e["enlace"]:
         print(("Tema: " if es else "Topic: ") + e["tema"])
-        print(("Suscríbete en la app ntfy o abre " if es else "Subscribe in the ntfy app or open ") + e["enlace"])
+        if e["activo"] and sys.stdout.isatty():
+            print(tx("Escanéalo con tu celular para abrir el tema en ntfy:", "Scan it with your phone to open the topic in ntfy:"))
+            print(qr_texto(e["enlace"]))
+        print(e["enlace"])
     print(("Umbrales: " if es else "Thresholds: ") + ", ".join(f"{u}%" for u in e["umbrales"]))
     print(("Eventos: " if es else "Events: ") + ", ".join(k for k, v in e["eventos"].items() if v))
     return 0
@@ -936,8 +947,8 @@ def comando_cuentas(args):
     if accion in (None, "lista", "list"):
         info = cuentas_info()
         if not info:
-            print(tx("Sin cuentas. Añade una con: ai-uso cuentas agregar claude",
-                     "No accounts. Add one with: ai-uso cuentas agregar claude"))
+            print(tx("Sin cuentas. Añade una con: luse cuentas agregar claude",
+                     "No accounts. Add one with: luse cuentas agregar claude"))
         for i, c in info.items():
             marcas = [tx("principal", "main")] if c["predeterminada"] else []
             marcas += [] if c["activa"] else [tx("desactivada", "off")]
@@ -968,9 +979,9 @@ def comando_cuentas(args):
             print(r.get("mensaje"), file=sys.stderr)
             return 1
         return comando_cuentas([])
-    print(tx("Uso: ai-uso cuentas [agregar claude|codex] [nombre <id> [texto]] "
+    print(tx("Uso: luse cuentas [agregar claude|codex] [nombre <id> [texto]] "
              "[login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]",
-             "Usage: ai-uso cuentas [agregar claude|codex] [nombre <id> [text]] "
+             "Usage: luse cuentas [agregar claude|codex] [nombre <id> [text]] "
              "[login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]"), file=sys.stderr)
     return 2
 
@@ -1102,6 +1113,10 @@ def qr(texto):
     return m
 
 
+def qr_filas(texto):
+    return ["".join("1" if c else "0" for c in fila) for fila in qr(texto) or []]
+
+
 def qr_texto(texto, margen=2):
     m = qr(texto)
     if not m:
@@ -1145,8 +1160,8 @@ def auto_inicio(args):
             cambios["cuentas"] = {c["id"]: c["id"].lower() in elegidas or c["servicio"].lower() in elegidas
                                   for c in lista_cuentas()}
     except (ValueError, IndexError):
-        print("Uso: ai-uso fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
-              "[--cuentas claude,codex]" if es else "Usage: ai-uso fresh-start [on|off] [--desde 6] "
+        print("Uso: luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] "
+              "[--cuentas claude,codex]" if es else "Usage: luse fresh-start [on|off] [--desde 6] "
               "[--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]", file=sys.stderr)
         return 2
     e = renovar_config(json.dumps(cambios)) if cambios else renovar_estado()
@@ -1335,7 +1350,7 @@ def iniciar_sesion(clave):
         return {"ok": False, "error": "cli", "mensaje": sin_cli(c["servicio"])}
     escritorio = os.environ.get("XDG_CURRENT_DESKTOP", "")
     sin_terminal = {"ok": False, "error": "terminal", "mensaje": tx(
-        f"No encontré una terminal. Ejecuta: ai-uso login {c['id']}", f"No terminal found. Run: ai-uso login {c['id']}")}
+        f"No encontré una terminal. Ejecuta: luse login {c['id']}", f"No terminal found. Run: luse login {c['id']}")}
     for clave_escritorio, terminal in TERMINALES:
         if clave_escritorio in escritorio and shutil.which(terminal[0]):
             break
@@ -1352,13 +1367,39 @@ def iniciar_sesion(clave):
     return {"ok": True}
 
 
-def con_qr(cmd, env):
+def escuchar_codigo(cfg, tema, fd, listo):
+    cabeceras = {"Authorization": f"Bearer {cfg['token']}"} if cfg.get("token") else {}
+    url = f"{cfg['servidor']}/{tema}/json?since=all"
+    while not listo.is_set():
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=cabeceras), timeout=60) as r:
+                for linea in r:
+                    m = json.loads(linea)
+                    codigo = (m.get("message") or "").strip() if m.get("event") == "message" else ""
+                    if codigo and not listo.is_set():
+                        listo.set()
+                        os.write(fd, codigo.encode() + b"\r")
+                        return
+        except (OSError, ValueError, http.client.HTTPException):
+            listo.wait(3)
+
+
+def con_qr(cmd, env, relevo=False):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return subprocess.run(cmd, env=env).returncode
     import pty, select, termios, tty
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe(cmd[0], cmd, env)
+    listo, extra = threading.Event(), ""
+    if relevo:
+        cfg, tema = avisos_config(), f"luse-login-{secrets.token_hex(10)}"
+        enlace = f"{cfg['servidor']}/{tema}"
+        threading.Thread(target=escuchar_codigo, args=(cfg, tema, fd, listo), daemon=True).start()
+        extra = ("\r\n" + tx("Cuando Claude te muestre el código, cópialo, escanea este QR y envíalo:",
+                             "When Claude shows the code, copy it, scan this QR and send it:") + "\r\n"
+                 + qr_texto(enlace).replace("\n", "\r\n") + "\r\n" + enlace + "\r\n"
+                 + tx("También puedes pegarlo o escribirlo aquí.", "You can also paste or type it here.") + "\r\n")
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
     except OSError:
@@ -1381,7 +1422,7 @@ def con_qr(cmd, env):
                     if m:
                         mostrado = True
                         datos += ("\r\n" + tx("Escanéalo con tu celular:", "Scan it with your phone:") + "\r\n"
-                                  + qr_texto(m.group().decode()).replace("\n", "\r\n") + "\r\n").encode()
+                                  + qr_texto(m.group().decode()).replace("\n", "\r\n") + "\r\n" + extra).encode()
                 os.write(1, datos)
             if 0 in listos:
                 entrada = os.read(0, 1024)
@@ -1389,6 +1430,7 @@ def con_qr(cmd, env):
                     break
                 os.write(fd, entrada)
     finally:
+        listo.set()
         termios.tcsetattr(0, termios.TCSAFLUSH, viejo)
     estado = os.waitpid(pid, 0)[1]
     return (estado >> 8) & 0xFF
@@ -1397,7 +1439,7 @@ def con_qr(cmd, env):
 def comando_login(args):
     elegidas = [resolver(a) for a in args] if args else [c for c in lista_cuentas() if c.get("activa", True)]
     if not elegidas or not all(elegidas):
-        print(tx("Uso: ai-uso login [claude|codex|<id de cuenta>]", "Usage: ai-uso login [claude|codex|<account id>]"),
+        print(tx("Uso: luse login [claude|codex|<id de cuenta>]", "Usage: luse login [claude|codex|<account id>]"),
               file=sys.stderr)
         return 2
     grafico = (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("SSH_CONNECTION")
@@ -1410,7 +1452,8 @@ def comando_login(args):
             continue
         print(tx(f"Iniciando sesión en {c['id']}…", f"Signing in to {c['id']}…"), flush=True)
         extra = [] if grafico or c["servicio"] == "Claude" else ["--device-auth"]
-        codigo |= con_qr([ruta, *LOGIN[c["servicio"]], *extra], entorno_cuenta(c, ruta))
+        codigo |= con_qr([ruta, *LOGIN[c["servicio"]], *extra], entorno_cuenta(c, ruta),
+                         relevo=not grafico and c["servicio"] == "Claude")
     lista_cuentas()
     return codigo
 

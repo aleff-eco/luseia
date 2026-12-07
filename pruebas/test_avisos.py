@@ -3,8 +3,8 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-cargador = SourceFileLoader("ai_uso_avisos", os.path.join(RAIZ, "ai-uso"))
-ai = module_from_spec(spec_from_loader("ai_uso_avisos", cargador))
+cargador = SourceFileLoader("luse_avisos", os.path.join(RAIZ, "luse"))
+ai = module_from_spec(spec_from_loader("luse_avisos", cargador))
 cargador.exec_module(ai)
 
 AHORA = 1_800_000_000
@@ -32,14 +32,15 @@ class Umbrales(unittest.TestCase):
         self.assertEqual(len(ai.avisos_uso(CFG, estado, {}, uso(82), APAGADO, AHORA)), 1)
         self.assertEqual(ai.avisos_uso(CFG, estado, {}, uso(85), APAGADO, AHORA), [])
         avisos = ai.avisos_uso(CFG, estado, {}, uso(96, AHORA + 3650), APAGADO, AHORA)
-        self.assertEqual(avisos[0][1]["priority"], 4)
+        self.assertEqual(avisos[0][1]["priority"], 3)
         self.assertEqual(len(ai.avisos_uso(CFG, estado, {}, uso(81, AHORA + 5 * 3600), APAGADO, AHORA)), 1)
 
     def test_semana(self):
         estado = {}
         ai.avisos_uso(CFG, estado, {}, uso(1, semana=80, reinicio_semana=AHORA + 86400), APAGADO, AHORA)
         avisos = ai.avisos_uso(CFG, estado, {}, uso(1, semana=91, reinicio_semana=AHORA + 86400), APAGADO, AHORA)
-        self.assertEqual([a["tags"] for _, a in avisos], [["calendar"]])
+        self.assertEqual(avisos[0][1]["priority"], 3)
+        self.assertNotIn("tags", avisos[0][1])
 
 
 class Eventos(unittest.TestCase):
@@ -56,12 +57,12 @@ class Eventos(unittest.TestCase):
 
     def test_ping(self):
         estado = {}
-        ok = ai.avisos_ping("Claude", {"ok": True, "reinicio": AHORA + ai.VENTANA}, 0, AHORA, ai.BASE, AHORA, estado)
+        ok = ai.avisos_ping("Claude", {"ok": True, "reinicio": AHORA + ai.VENTANA}, 0, ai.BASE, AHORA, estado)
         self.assertIn("\n", ok[0][1]["message"])
-        otra = ai.avisos_ping("Claude", {"ok": True}, 0, AHORA, ai.BASE, AHORA + 60, estado)
+        otra = ai.avisos_ping("Claude", {"ok": True}, 0, ai.BASE, AHORA + 60, estado)
         self.assertNotIn("\n", otra[0][1]["message"])
-        self.assertEqual(claves(ai.avisos_ping("Codex", {"ok": False}, 0, AHORA, ai.BASE, AHORA, {}))[0][0], "fallo")
-        self.assertEqual(ai.avisos_ping("Codex", {"ok": False}, 1, AHORA, ai.BASE, AHORA, {}), [])
+        self.assertEqual(claves(ai.avisos_ping("Codex", {"ok": False}, 0, ai.BASE, AHORA, {}))[0][0], "fallo")
+        self.assertEqual(ai.avisos_ping("Codex", {"ok": False}, 1, ai.BASE, AHORA, {}), [])
 
 
 class Config(unittest.TestCase):

@@ -5,6 +5,7 @@ const LADO: u32 = 32;
 const CLAUDE: &[u8] = include_bytes!("../../../iconos/claude-symbolic.svg");
 const CODEX: &[u8] = include_bytes!("../../../iconos/codex-symbolic.svg");
 const LUSE: &[u8] = include_bytes!("../../../iconos/luse-symbolic.svg");
+const MARCA_CLAUDE: [u8; 3] = [217, 119, 87];
 
 pub fn logo(servicio: &str) -> &'static str {
     match servicio {
@@ -39,6 +40,36 @@ fn dibujar_logo(svg: &[u8], color: [u8; 3]) -> Option<tiny_skia::Pixmap> {
         }
     }
     Some(pixmap)
+}
+
+fn redondeado(margen: f32, radio: f32) -> Option<tiny_skia::Path> {
+    let (a, b) = (margen, LADO as f32 - margen);
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(a + radio, a);
+    pb.line_to(b - radio, a);
+    pb.quad_to(b, a, b, a + radio);
+    pb.line_to(b, b - radio);
+    pb.quad_to(b, b, b - radio, b);
+    pb.line_to(a + radio, b);
+    pb.quad_to(a, b, a, b - radio);
+    pb.line_to(a, a + radio);
+    pb.quad_to(a, a, a + radio, a);
+    pb.close();
+    pb.finish()
+}
+
+fn dibujar_pastilla(pixmap: &mut tiny_skia::Pixmap, fondo: [u8; 3], usado: Option<f64>) {
+    let mut pintura = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+    if let Some(ruta) = redondeado(0.5, 8.0) {
+        pintura.set_color_rgba8(fondo[0], fondo[1], fondo[2], 255);
+        pixmap.fill_path(&ruta, &pintura, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+    }
+    if let (true, Some(ruta)) = (usado.is_some_and(|v| v >= 80.0), redondeado(1.5, 7.5)) {
+        let [r, g, b] = tono(usado);
+        pintura.set_color_rgba8(r, g, b, 255);
+        let trazo = tiny_skia::Stroke { width: 3.0, ..Default::default() };
+        pixmap.stroke_path(&ruta, &pintura, &trazo, tiny_skia::Transform::identity(), None);
+    }
 }
 
 fn segmento(
@@ -84,7 +115,7 @@ fn dibujar_iniciales(pixmap: &mut tiny_skia::Pixmap, iniciales: &str, frente: [u
         for (fila, bits) in patron(caracter).into_iter().enumerate() {
             for columna in 0..3 {
                 if bits & (1 << (2 - columna)) != 0 {
-                    if let Some(rectangulo) = tiny_skia::Rect::from_xywh(inicio + indice as f32 * 4.0 + columna as f32, 1.0 + fila as f32, 1.0, 1.0) {
+                    if let Some(rectangulo) = tiny_skia::Rect::from_xywh(inicio + indice as f32 * 4.0 + columna as f32, 3.0 + fila as f32, 1.0, 1.0) {
                         pixmap.fill_rect(rectangulo, &pintura, tiny_skia::Transform::identity(), None);
                     }
                 }
@@ -93,8 +124,7 @@ fn dibujar_iniciales(pixmap: &mut tiny_skia::Pixmap, iniciales: &str, frente: [u
     }
 }
 
-fn dibujar_numero(pixmap: &mut tiny_skia::Pixmap, valor: Option<f64>, usado: Option<f64>, frente: [u8; 3], compacto: bool) {
-    let color = if usado.is_some_and(|v| v >= 80.0) { tono(usado) } else { frente };
+fn dibujar_numero(pixmap: &mut tiny_skia::Pixmap, valor: Option<f64>, color: [u8; 3], compacto: bool) {
     let mut pintura = tiny_skia::Paint { anti_alias: true, ..Default::default() };
     pintura.set_color_rgba8(color[0], color[1], color[2], 255);
     let Some(valor) = valor.filter(|v| v.is_finite()) else {
@@ -195,10 +225,16 @@ pub fn dibujar(
     if circulo || servicio == "LUSE" {
         dibujar_circulo(&mut pixmap, servicio, valor, usado, frente);
     } else {
+        let (fondo, texto) = match servicio {
+            "Claude" => (MARCA_CLAUDE, [255, 255, 255]),
+            _ if claro => (frente, [255, 255, 255]),
+            _ => (frente, [24, 24, 24]),
+        };
+        dibujar_pastilla(&mut pixmap, fondo, usado);
         if multiple {
-            dibujar_iniciales(&mut pixmap, iniciales.unwrap_or_default(), frente);
+            dibujar_iniciales(&mut pixmap, iniciales.unwrap_or_default(), texto);
         }
-        dibujar_numero(&mut pixmap, valor, usado, frente, multiple);
+        dibujar_numero(&mut pixmap, valor, texto, multiple);
     }
     let rgba = pixmap
         .pixels()
