@@ -26,7 +26,7 @@ Solo la última versión publicada recibe correcciones de seguridad.
 | `chatgpt.com` | Al consultar el uso de Codex, como máximo cada 5 minutos | Tu token de Codex, igual que `/status` |
 | CLI oficial de Claude o Codex | Solo con el Fresh Start activo | Un «Di ok», como si lo escribieras tú |
 | ntfy (`ntfy.sh` o tu servidor) | Solo con los avisos activos | Título y texto de cada aviso y el nombre del equipo |
-| ntfy (`ntfy.sh` o tu servidor) | Solo durante `luse login` en un servidor sin navegador | El código de un solo uso que tú envías desde el celular |
+| ntfy (`ntfy.sh` o tu servidor) | Solo durante `luse login` de Claude, si envías el código desde el celular | El código de un solo uso que tú envías desde el celular |
 | `claude.ai` o npm | Solo si pulsas **Instalar** | La descarga del instalador oficial de la CLI |
 
 Para Claude, LUSE usa primero los datos que Claude Code le pasa por la statusline y solo consulta la API si tienen más de 10 minutos.

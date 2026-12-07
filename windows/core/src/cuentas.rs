@@ -359,18 +359,25 @@ pub fn agregar(servicio: &str) -> ResultadoAgregar {
     let mut cuentas = cargar_sin_candado();
     let minuscula = servicio.to_ascii_lowercase();
     let mut numero = 2u32;
-    let dir = loop {
-        let candidata = rutas::home().join(format!(".{minuscula}-{numero}"));
-        if !candidata.exists() && cuentas.iter().all(|cuenta| cuenta.dir != candidata) {
-            break candidata;
-        }
-        numero += 1;
+    let predeterminada = dir_predeterminada(servicio);
+    let (id, dir, creada) = if cuentas.iter().all(|cuenta| cuenta.servicio != servicio || cuenta.dir != predeterminada)
+        && !tiene_sesion_en(servicio, &predeterminada)
+    {
+        (servicio.to_string(), predeterminada, false)
+    } else {
+        let dir = loop {
+            let candidata = rutas::home().join(format!(".{minuscula}-{numero}"));
+            if !candidata.exists() && cuentas.iter().all(|cuenta| cuenta.dir != candidata) {
+                break candidata;
+            }
+            numero += 1;
+        };
+        (format!("{servicio}-{numero}"), dir, true)
     };
     if let Err(error) = fs::create_dir_all(&dir) {
         return ResultadoAgregar { ok: false, id: None, mensaje: Some(error.to_string()) };
     }
-    let id = format!("{servicio}-{numero}");
-    cuentas.push(Cuenta { id: id.clone(), servicio: servicio.into(), dir, activa: true, alias: None, barra: true, creada: true });
+    cuentas.push(Cuenta { id: id.clone(), servicio: servicio.into(), dir, activa: true, alias: None, barra: true, creada });
     if let Err(error) = rutas::guardar(&rutas::cuentas(), &cuentas) {
         return ResultadoAgregar { ok: false, id: None, mensaje: Some(error.to_string()) };
     }
@@ -477,6 +484,19 @@ fn intercambiar_oauth(a: &Path, b: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn promover_a_predeterminada(cuentas: &mut [Cuenta], posicion: usize, dir: PathBuf) -> std::io::Result<()> {
+    let cuenta = cuentas[posicion].clone();
+    let mut destino = cuenta.clone();
+    destino.dir = dir.clone();
+    intercambiar_archivos(&credenciales(&destino), &credenciales(&cuenta))?;
+    if cuenta.servicio == "Claude" {
+        intercambiar_oauth(&ruta_identidad_claude(&destino), &ruta_identidad_claude(&cuenta))?;
+    }
+    cuentas[posicion].dir = dir;
+    cuentas[posicion].creada = false;
+    Ok(())
+}
+
 #[cfg(windows)]
 fn procesos_en_ejecucion(servicio: &str) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -529,25 +549,26 @@ pub fn usar(id: &str) -> Result<Value, String> {
     if predeterminada(&cuenta) {
         return Err("la cuenta ya es predeterminada".into());
     }
-    let posicion_predeterminada = cuentas
-        .iter()
-        .position(|otra| otra.servicio == cuenta.servicio && predeterminada(otra))
-        .ok_or_else(|| "no hay cuenta predeterminada".to_string())?;
+    let posicion_predeterminada = cuentas.iter().position(|otra| otra.servicio == cuenta.servicio && predeterminada(otra));
     if procesos_en_ejecucion(&cuenta.servicio) {
         return Err(format!("Cierra {} antes de cambiar de cuenta", if cuenta.servicio == "Claude" { "Claude Code" } else { "Codex" }));
     }
-    let predeterminada = cuentas[posicion_predeterminada].clone();
-    intercambiar_archivos(&credenciales(&predeterminada), &credenciales(&cuenta)).map_err(|e| e.to_string())?;
-    if cuenta.servicio == "Claude" {
-        intercambiar_oauth(&ruta_identidad_claude(&predeterminada), &ruta_identidad_claude(&cuenta)).map_err(|e| e.to_string())?;
+    if let Some(posicion_predeterminada) = posicion_predeterminada {
+        let predeterminada = cuentas[posicion_predeterminada].clone();
+        intercambiar_archivos(&credenciales(&predeterminada), &credenciales(&cuenta)).map_err(|e| e.to_string())?;
+        if cuenta.servicio == "Claude" {
+            intercambiar_oauth(&ruta_identidad_claude(&predeterminada), &ruta_identidad_claude(&cuenta)).map_err(|e| e.to_string())?;
+        }
+        intercambiar_configuracion(&mut cuentas, posicion, posicion_predeterminada);
+        intercambiar_clave(&rutas::renovar(), "cuentas", &cuenta.id, &predeterminada.id);
+        intercambiar_clave(&rutas::estado(), "cuentas", &cuenta.id, &predeterminada.id);
+        quitar_clave(&rutas::uso(), None, &predeterminada.id);
+        quitar_clave(&rutas::local(), None, &predeterminada.id);
+    } else {
+        promover_a_predeterminada(&mut cuentas, posicion, dir_predeterminada(&cuenta.servicio)).map_err(|e| e.to_string())?;
     }
-    intercambiar_configuracion(&mut cuentas, posicion, posicion_predeterminada);
-    intercambiar_clave(&rutas::renovar(), "cuentas", &cuenta.id, &predeterminada.id);
-    intercambiar_clave(&rutas::estado(), "cuentas", &cuenta.id, &predeterminada.id);
     quitar_clave(&rutas::uso(), None, &cuenta.id);
-    quitar_clave(&rutas::uso(), None, &predeterminada.id);
     quitar_clave(&rutas::local(), None, &cuenta.id);
-    quitar_clave(&rutas::local(), None, &predeterminada.id);
     rutas::guardar(&rutas::cuentas(), &cuentas).map_err(|e| e.to_string())?;
     drop(_candado);
     Ok(json())
@@ -663,6 +684,23 @@ mod tests {
         intercambiar_configuracion(&mut cuentas, 0, 1);
         assert_eq!((cuentas[0].activa, cuentas[0].alias.as_deref(), cuentas[0].barra), (true, Some("Personal"), true));
         assert_eq!((cuentas[1].activa, cuentas[1].alias.as_deref(), cuentas[1].barra), (false, Some("Trabajo"), false));
+    }
+
+    #[test]
+    fn usar_promueve_cuenta_sin_predeterminada() {
+        let home = temporal("promover");
+        let origen = home.join(".claude-2");
+        let destino = home.join(".claude");
+        escribir(&origen.join(".credentials.json"), &json!({"claudeAiOauth": {"accessToken": "token"}}));
+        escribir(&origen.join(".claude.json"), &json!({"oauthAccount": {"displayName": "Cuenta"}}));
+        let mut cuentas = vec![candidata("Claude", origen.clone(), Some(2))];
+        promover_a_predeterminada(&mut cuentas, 0, destino.clone()).unwrap();
+        assert_eq!(cuentas[0].dir, destino);
+        assert!(!cuentas[0].creada);
+        assert_eq!(rutas::leer(&cuentas[0].dir.join(".credentials.json")).unwrap()["claudeAiOauth"]["accessToken"], "token");
+        assert_eq!(rutas::leer(&cuentas[0].dir.join(".claude.json")).unwrap()["oauthAccount"]["displayName"], "Cuenta");
+        assert!(!origen.join(".credentials.json").exists());
+        let _ = fs::remove_dir_all(home);
     }
 
     #[test]

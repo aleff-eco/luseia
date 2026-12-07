@@ -94,6 +94,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 
 .limite { display: flex; flex-direction: column; gap: 5px; }
 .limite-texto { display: flex; justify-content: space-between; font-size: 11.5px; }
+.reinicios { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+.reinicios .chip { padding-inline: 12px; }
 .barra { height: 4px; border-radius: 99px; background: var(--pista); overflow: hidden; }
 .barra i { display: block; height: 100%; border-radius: inherit; background: var(--acento); transition: width var(--duracion) ease-out, background var(--duracion) ease-out; }
 .barra i.aviso { background: var(--aviso); }
@@ -175,8 +177,9 @@ h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0
 .nota { font-size: 11.5px; color: var(--suave); max-width: 65ch; text-wrap: pretty; }
 .avisos-detalle { display: flex; flex-direction: column; gap: 10px; }
 .panel-ajustes { display: flex; flex-direction: column; gap: 14px; }
-.tema-acciones { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-.tema-acciones code { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; font-size: 11.5px; }
+.tema-ajuste { align-items: stretch; flex-direction: column; gap: 6px; }
+.tema-acciones { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.tema-acciones code { flex: 1 0 100%; overflow-wrap: anywhere; user-select: text; font-size: 11.5px; line-height: 1.45; }
 .tema-acciones .chip { padding-inline: 8px; }
 #ver-qr[aria-expanded="true"] { background: var(--acento); color: var(--sobre-acento); font-weight: 600; }
 .qr-tema { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; transform-origin: top right; animation: menu-entra var(--duracion) ease-out; }

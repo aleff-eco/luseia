@@ -1,4 +1,4 @@
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone};
 use luse_core::{avisos, cuentas, ping, renovar, uso};
 use serde_json::{json, Map, Value};
 use std::process::ExitCode;
@@ -36,6 +36,19 @@ fn ayuda() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn reinicios(n: u64, vence: Option<f64>) -> String {
+    let texto = match n {
+        0 => return tx("sin reinicios disponibles", "no resets available"),
+        1 => tx("1 reinicio disponible", "1 reset available"),
+        _ => format!("{n} {}", tx("reinicios disponibles", "resets available")),
+    };
+    let Some(fecha) = vence.and_then(|t| Local.timestamp_opt(t as i64, 0).single()) else { return texto };
+    let meses = tx("ene feb mar abr may jun jul ago sep oct nov dic", "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec");
+    let mes = meses.split(' ').nth(fecha.month0() as usize).unwrap_or_default();
+    let dia = fecha.day();
+    format!("{texto}{}", if avisos::es_espanol() { format!(", vence el {dia} {mes}") } else { format!(", expires {mes} {dia}") })
+}
+
 fn porcentaje(valor: Option<f64>) -> String {
     valor.map(|v| format!("{}%", v.round())).unwrap_or_else(|| "–".into())
 }
@@ -54,7 +67,7 @@ fn uso(args: &[String]) -> ExitCode {
     if tiene("-v") {
         for (id, d) in &datos {
             println!(
-                "{}: {} {} ({} {}) · {} {}{}",
+                "{}: {} {} ({} {}) · {} {}{}{}",
                 etiqueta(id, d),
                 tx("sesión", "session"),
                 porcentaje(d.sesion),
@@ -62,6 +75,7 @@ fn uso(args: &[String]) -> ExitCode {
                 d.reinicio.map(hora).unwrap_or_else(|| "?".into()),
                 tx("semana", "week"),
                 porcentaje(d.semana),
+                d.reinicios.map(|n| format!(" · {}", reinicios(n, d.reinicios_vence))).unwrap_or_default(),
                 if d.viejo { format!(" · {}", tx("sin conexión, dato anterior", "offline, last known value")) } else { String::new() }
             );
         }

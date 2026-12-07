@@ -10,6 +10,7 @@ const INTERVALO: f64 = 300.0;
 const INTERVALO_FORZADO: f64 = 60.0;
 const LOCAL_VIGENTE: f64 = 600.0;
 const VIEJO: f64 = 900.0;
+const HORA: f64 = 3600.0;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -18,6 +19,12 @@ pub struct Datos {
     pub semana: Option<f64>,
     pub reinicio: Option<f64>,
     pub reinicio_semana: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reinicios: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reinicios_vence: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revisado: Option<f64>,
     pub actualizado: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallo: Option<f64>,
@@ -96,7 +103,10 @@ fn get(url: &str, cabeceras: &[(&str, String)]) -> Result<Value, Fallo> {
         .http_status_as_error(false)
         .build()
         .into();
-    let mut req = agente.get(url).header("User-Agent", "luse/1");
+    let mut req = agente.get(url);
+    if !cabeceras.iter().any(|(k, _)| k.eq_ignore_ascii_case("User-Agent")) {
+        req = req.header("User-Agent", "luse/1");
+    }
     for (k, v) in cabeceras {
         req = req.header(*k, v.as_str());
     }
@@ -114,17 +124,49 @@ fn claude(cuenta: &cuentas::Cuenta) -> Result<Datos, Fallo> {
     let t = token(cuenta).ok_or(Fallo::Otro)?;
     let acceso = t.get("accessToken").and_then(Value::as_str).ok_or(Fallo::Otro)?;
     let d = get(
-        "https://api.anthropic.com/api/oauth/usage",
-        &[("Authorization", format!("Bearer {acceso}")), ("anthropic-beta", "oauth-2025-04-20".into())],
+        "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1",
+        &[
+            ("Authorization", format!("Bearer {acceso}")),
+            ("anthropic-beta", "oauth-2025-04-20".into()),
+            ("User-Agent", format!("claude-cli/{} (external, cli)", version_claude())),
+        ],
     )?;
     let (s, w) = (&d["five_hour"], &d["seven_day"]);
+    let (reinicios, reinicios_vence) = reinicios_claude(&d["cedar_ember"]);
     Ok(Datos {
         sesion: s["utilization"].as_f64(),
         semana: w["utilization"].as_f64(),
         reinicio: s["resets_at"].as_str().and_then(iso),
         reinicio_semana: w["resets_at"].as_str().and_then(iso),
+        reinicios,
+        reinicios_vence,
         ..Default::default()
     })
+}
+
+fn version_claude() -> String {
+    std::fs::read_dir(rutas::home().join(".local").join("share").join("claude").join("versions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|v| v.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<Vec<_>>>().filter(|p| p.len() > 1).map(|p| (p, v)))
+        .max()
+        .map(|(_, v)| v)
+        .unwrap_or_else(|| "2.1.337".into())
+}
+
+fn reinicios_claude(ce: &Value) -> (Option<u64>, Option<f64>) {
+    if !ce.is_object() || ce["ineligible_reason"] == "cli_version" {
+        return (None, None);
+    }
+    let vigentes: Vec<&Value> = ce["grants"]
+        .as_array()
+        .map(|g| g.iter().filter(|x| x["resets_left"].as_u64().unwrap_or(0) > 0 && x["paused"] != true).collect())
+        .unwrap_or_default();
+    let total = vigentes.iter().filter_map(|x| x["resets_left"].as_u64()).sum();
+    let vence = vigentes.iter().filter_map(|x| x["ends_at"].as_str().and_then(iso)).reduce(f64::min);
+    (Some(total), vence)
 }
 
 fn codex(cuenta: &cuentas::Cuenta) -> Result<Datos, Fallo> {
@@ -137,11 +179,23 @@ fn codex(cuenta: &cuentas::Cuenta) -> Result<Datos, Fallo> {
     let d = get("https://chatgpt.com/backend-api/wham/usage", &cabeceras)?;
     let (s, w) = (&d["rate_limit"]["primary_window"], &d["rate_limit"]["secondary_window"]);
     let reinicio = |x: &Value| segundos(&x["reset_at"]).or_else(|| segundos(&x["resets_at"]));
+    let reinicios = d["rate_limit_reset_credits"]["available_count"].as_u64();
+    let reinicios_vence = reinicios.filter(|n| *n > 0).and_then(|_| {
+        let c = get("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", &cabeceras).ok()?;
+        c["credits"]
+            .as_array()?
+            .iter()
+            .filter(|x| x["status"] == "available")
+            .filter_map(|x| x["expires_at"].as_str().and_then(iso))
+            .reduce(f64::min)
+    });
     Ok(Datos {
         sesion: s["used_percent"].as_f64(),
         semana: w["used_percent"].as_f64(),
         reinicio: reinicio(s),
         reinicio_semana: reinicio(w),
+        reinicios,
+        reinicios_vence,
         ..Default::default()
     })
 }
@@ -167,6 +221,10 @@ fn vencidas(mut d: Datos, ahora: f64) -> Datos {
     if d.reinicio_semana.is_some_and(|r| r <= ahora) {
         d.semana = Some(0.0);
         d.reinicio_semana = None;
+    }
+    if d.reinicios_vence.is_some_and(|r| r <= ahora) {
+        d.reinicios = None;
+        d.reinicios_vence = None;
     }
     d
 }
@@ -194,7 +252,22 @@ pub fn consultar(red: bool, forzar: bool) -> DatosCuentas {
         if let Some(l) = local {
             let actualizado = l.actualizado.unwrap_or(0.0);
             if ahora - actualizado < LOCAL_VIGENTE && actualizado >= anterior.actualizado.unwrap_or(0.0) {
-                datos.insert(id.clone(), Datos { fuente: Some("claude-code".into()), ..l.clone() });
+                let mut d = Datos {
+                    fuente: Some("claude-code".into()),
+                    reinicios: anterior.reinicios,
+                    reinicios_vence: anterior.reinicios_vence,
+                    revisado: anterior.revisado,
+                    ..l.clone()
+                };
+                let vencido = anterior.reinicios_vence.is_some_and(|r| r <= ahora);
+                if red && (vencido || ahora - anterior.revisado.unwrap_or(0.0) >= HORA) && anterior.reintentar.unwrap_or(0.0) <= ahora {
+                    if let Ok(remoto) = claude(cuenta) {
+                        d.reinicios = remoto.reinicios;
+                        d.reinicios_vence = remoto.reinicios_vence;
+                    }
+                    d.revisado = Some(ahora);
+                }
+                datos.insert(id.clone(), d);
                 continue;
             }
         }
@@ -209,7 +282,7 @@ pub fn consultar(red: bool, forzar: bool) -> DatosCuentas {
         }
         let resultado = if cuenta.servicio == "Claude" { claude(cuenta) } else { codex(cuenta) };
         let nuevo = match resultado {
-            Ok(d) => Datos { actualizado: Some(ahora), ..d },
+            Ok(d) => Datos { actualizado: Some(ahora), revisado: Some(ahora), ..d },
             Err(fallo) => Datos {
                 fallo: Some(ahora),
                 fallos: anterior.fallos + 1,

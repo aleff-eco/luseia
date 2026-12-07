@@ -64,8 +64,8 @@ const TEXTOS = {
         probar: 'Probar',
         enviado: 'Enviado',
         noEnviado: 'No se pudo enviar',
-        avisosAyuda: 'Instala ntfy en tu celular y suscríbete a este tema.',
-        avisosQr: 'Escanéalo con la cámara del celular para abrir el tema y suscribirte en ntfy.',
+        avisosAyuda: 'Instala ntfy para recibir avisos en tu celular.',
+        avisosQr: 'Escanéalo para ver el tema en el celular. Luego, en la app ntfy, toca + y suscríbete a ese tema.',
         avisarAl: 'Avisar al',
         avisarDe: 'Avisar de',
         general: 'General',
@@ -97,6 +97,12 @@ const TEXTOS = {
         ocultarBarra: 'Ocultar de la barra',
         renombrar: 'Cambiar nombre',
         usarTerminal: 'Usar en la terminal',
+        reinicio: 'reinicio disponible',
+        reinicios: 'reinicios disponibles',
+        sinReinicios: 'Sin reinicios disponibles',
+        aplicarReinicio: 'Aplicar',
+        vence: fecha => `, vence el ${fecha}`,
+        idioma: 'es',
         quitar: 'Cerrar sesión y quitar',
         quitarPregunta: '¿Cerrar sesión y quitar la cuenta?',
         quitarBoton: 'Quitar',
@@ -170,8 +176,8 @@ const TEXTOS = {
         probar: 'Test',
         enviado: 'Sent',
         noEnviado: 'Could not send',
-        avisosAyuda: 'Install ntfy on your phone and subscribe to this topic.',
-        avisosQr: 'Scan it with your phone camera to open the topic and subscribe in ntfy.',
+        avisosAyuda: 'Install ntfy to receive alerts on your phone.',
+        avisosQr: 'Scan to view the topic on your phone. Then, in ntfy, tap + and subscribe to that topic.',
         avisarAl: 'Alert at',
         avisarDe: 'Alert me about',
         general: 'General',
@@ -203,6 +209,12 @@ const TEXTOS = {
         ocultarBarra: 'Hide from panel',
         renombrar: 'Rename',
         usarTerminal: 'Use in terminal',
+        reinicio: 'reset available',
+        reinicios: 'resets available',
+        sinReinicios: 'No resets available',
+        aplicarReinicio: 'Apply',
+        vence: fecha => `, expires ${fecha}`,
+        idioma: 'en',
         quitar: 'Sign out and remove',
         quitarPregunta: 'Sign out and remove this account?',
         quitarBoton: 'Remove',
@@ -243,10 +255,21 @@ const INSTALAR = {
     Claude: 'https://docs.anthropic.com/en/docs/claude-code/setup',
     Codex: 'https://github.com/openai/codex',
 };
+const REINICIOS = {
+    Claude: 'https://claude.ai/settings/usage',
+    Codex: 'https://chatgpt.com/codex/settings/usage',
+};
 const LIMITS = [
     [T.sesion, 'sesion', 'reinicio'],
     [T.semana, 'semana', 'reinicio_semana'],
 ];
+
+function textoReinicios(n, vence) {
+    if (!n)
+        return T.sinReinicios;
+    const fecha = vence ? T.vence(new Date(vence * 1000).toLocaleDateString(T.idioma, {day: 'numeric', month: 'short'})) : '';
+    return `${n} ${n === 1 ? T.reinicio : T.reinicios}${fecha}`;
+}
 
 function formatPercent(value) {
     if (typeof value !== 'number' || !Number.isFinite(value))
@@ -822,6 +845,22 @@ class UsageIndicator extends PanelMenu.Button {
             limits[valueKey] = {...limit, resetKey};
             content.add_child(limit.actor);
         }
+        const resets = new St.BoxLayout({x_expand: true, visible: false, style_class: 'luse-resets'});
+        const resetsLabel = new St.Label({text: '', x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'luse-limit-value'});
+        const resetsButton = new St.Button({
+            label: T.aplicarReinicio,
+            can_focus: true,
+            reactive: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'luse-chip luse-chip-wide',
+        });
+        this._connect(resetsButton, 'clicked', () => {
+            Gio.AppInfo.launch_default_for_uri(REINICIOS[this._cuentas[name]?.servicio ?? name], null);
+            this.menu.close();
+        });
+        resets.add_child(resetsLabel);
+        resets.add_child(resetsButton);
+        content.add_child(resets);
         item.add_child(content);
         return {
             item,
@@ -835,6 +874,9 @@ class UsageIndicator extends PanelMenu.Button {
             login,
             percent,
             limits,
+            resets,
+            resetsLabel,
+            resetsButton,
         };
     }
 
@@ -1084,7 +1126,7 @@ class UsageIndicator extends PanelMenu.Button {
                 menu.add_child(new St.Widget({style_class: 'luse-account-menu-separator', x_expand: true}));
                 if (!info.sesion)
                     opcion('avatar-default-symbolic', T.iniciarSesionBoton, () => this._login(id));
-                else if (!info.predeterminada && ids.some(o => this._cuentas[o].servicio === info.servicio && this._cuentas[o].predeterminada))
+                else if (!info.predeterminada)
                     opcion('utilities-terminal-symbolic', T.usarTerminal, () => this._cuentaAccion('--usar-cuenta', id));
                 opcion('system-log-out-symbolic', T.quitar, () => {
                     this._confirmarCuenta = id;
@@ -2330,6 +2372,9 @@ class UsageIndicator extends PanelMenu.Button {
             limit.reset.text = formatRemaining(usage[limit.resetKey], now);
             this._setBar(limit.bar, displayed[valueKey], usage[valueKey]);
         }
+        menu.resets.visible = Number.isInteger(usage.reinicios);
+        menu.resetsLabel.text = textoReinicios(usage.reinicios, usage.reinicios_vence);
+        menu.resetsButton.visible = usage.reinicios > 0;
     }
 
     updateDisplay() {
