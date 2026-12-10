@@ -7,6 +7,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -136,6 +137,11 @@ const TEXTOS = {
         creditos: 'Créditos',
         creador: 'Creador de LUSE',
         portafolio: 'Portafolio',
+        registro: 'Registro de errores',
+        sinErrores: 'Sin errores registrados',
+        borrar: 'Borrar',
+        copiarInforme: 'Copiar informe',
+        informacionErrores: 'Información: hay errores nuevos',
     },
     en: {
         cabecera: 'LUSE',
@@ -248,6 +254,11 @@ const TEXTOS = {
         creditos: 'Credits',
         creador: 'Creator of LUSE',
         portafolio: 'Portfolio',
+        registro: 'Error log',
+        sinErrores: 'No errors logged',
+        borrar: 'Clear',
+        copiarInforme: 'Copy report',
+        informacionErrores: 'About: new errors',
     },
 };
 const T = TEXTOS[GLib.get_language_names()[0]?.startsWith('es') ? 'es' : 'en'];
@@ -327,6 +338,12 @@ function formatClock(timestamp) {
     return GLib.DateTime.new_from_unix_local(Math.trunc(timestamp)).format('%H:%M') ?? '–';
 }
 
+function formatDate(timestamp) {
+    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp))
+        return '';
+    return GLib.DateTime.new_from_unix_local(Math.trunc(timestamp)).format('%-d %b %H:%M') ?? '';
+}
+
 function formatWhen(timestamp) {
     if (typeof timestamp !== 'number' || !Number.isFinite(timestamp))
         return '';
@@ -370,6 +387,74 @@ function toneClass(value) {
         return 'luse-warning';
     return 'luse-accent';
 }
+
+const ajuste = scroll => scroll.vadjustment ?? scroll.vscroll.adjustment;
+
+const Flujo = GObject.registerClass(
+class LuseFlujo extends Clutter.LayoutManager {
+    _init(alFinal = false) {
+        super._init();
+        this._alFinal = alFinal;
+        this._espacio = 4 * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    }
+
+    _hijos(contenedor) {
+        return contenedor.get_children().filter(hijo => hijo.visible);
+    }
+
+    _lineas(contenedor, ancho) {
+        const lineas = [];
+        let linea = null;
+        for (const hijo of this._hijos(contenedor)) {
+            const [, natural] = hijo.get_preferred_width(-1);
+            const w = ancho >= 0 ? Math.min(natural, ancho) : natural;
+            const [, h] = hijo.get_preferred_height(w);
+            if (!linea || (ancho >= 0 && linea.ancho + this._espacio + w > ancho)) {
+                linea = {hijos: [], ancho: -this._espacio, alto: 0};
+                lineas.push(linea);
+            }
+            linea.hijos.push([hijo, w, h]);
+            linea.ancho += this._espacio + w;
+            linea.alto = Math.max(linea.alto, h);
+        }
+        return lineas;
+    }
+
+    vfunc_get_preferred_width(contenedor, _alto) {
+        const hijos = this._hijos(contenedor).map(hijo => hijo.get_preferred_width(-1));
+        const minimo = Math.max(0, ...hijos.map(([min]) => min));
+        const natural = hijos.reduce((total, [, nat]) => total + nat, 0) + this._espacio * Math.max(0, hijos.length - 1);
+        return [minimo, natural];
+    }
+
+    vfunc_get_preferred_height(contenedor, ancho) {
+        const lineas = this._lineas(contenedor, ancho);
+        const alto = lineas.reduce((total, linea) => total + linea.alto, 0) + this._espacio * Math.max(0, lineas.length - 1);
+        return [alto, alto];
+    }
+
+    vfunc_allocate(contenedor, caja) {
+        const ancho = caja.get_width();
+        let y = caja.y1;
+        for (const linea of this._lineas(contenedor, ancho)) {
+            let x = caja.x1 + (this._alFinal ? Math.max(0, ancho - linea.ancho) : 0);
+            for (const [hijo, w, h] of linea.hijos) {
+                const arriba = y + Math.floor((linea.alto - h) / 2);
+                hijo.allocate(new Clutter.ActorBox({x1: x, y1: arriba, x2: x + w, y2: arriba + h}));
+                x += w + this._espacio;
+            }
+            y += linea.alto + this._espacio;
+        }
+    }
+});
+
+const Rigida = GObject.registerClass(
+class LuseRigida extends St.Bin {
+    vfunc_get_preferred_height(ancho) {
+        const [, natural] = super.vfunc_get_preferred_height(ancho);
+        return [natural, natural];
+    }
+});
 
 const ENLACES = {github: 'https://github.com/aleff-eco', portafolio: 'https://www.devaleff.com/'};
 
@@ -445,6 +530,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._loginTimeoutId = 0;
         this._cuentas = {};
         this._avisos = {};
+        this._errores = [];
+        this._erroresVistos = 0;
+        this._copiadoTimeoutId = 0;
         this._tab = 0;
         this._sampleTimeoutId = 0;
         this._extraProcesses = new Set();
@@ -496,12 +584,15 @@ class UsageIndicator extends PanelMenu.Button {
 
         this.menu.box.add_style_class_name('luse-menu');
         this._createHeader();
+        this._lista = new PopupMenu.PopupMenuSection();
+        this._listaScroll = this._crearScroll(this._lista.actor, 'luse-scroll');
+        this.menu.box.add_child(this._listaScroll);
         this._services = {};
         this._createEmptyState();
         this._createCloseGo(closeGoIcon);
         this._createRenovar();
         this._createResources();
-        this._mainItems = [this._closeGoItem, this._renovarItem, this._resourcesItem];
+        this._mainItems = [this._listaScroll, this._closeGoItem, this._renovarItem, this._resourcesItem];
         this._buildingSettings = true;
         this._createSettings();
         this._buildingSettings = false;
@@ -524,6 +615,7 @@ class UsageIndicator extends PanelMenu.Button {
                 this._showView('main');
                 return;
             }
+            this._limitarAltura();
             this._readMenuBackground();
             this._syncSegments();
             this.updateDisplay();
@@ -547,6 +639,8 @@ class UsageIndicator extends PanelMenu.Button {
                 this._showFree = data.libre === true;
                 this._circleLayout = data.circulo === true;
                 this._tab = Number.isInteger(data.pestana) ? data.pestana : 0;
+                this._erroresVistos = Number(data.erroresVistos) || 0;
+                this._syncErrores();
                 this._syncSegments();
                 for (const metric of Object.keys(this._metrics))
                     this._metrics[metric] = data[metric] !== false;
@@ -572,6 +666,7 @@ class UsageIndicator extends PanelMenu.Button {
                 libre: this._showFree,
                 circulo: this._circleLayout,
                 pestana: this._tab,
+                erroresVistos: this._erroresVistos,
                 ...this._metrics,
             }, null, 2)}\n`;
             this._configFile.replace_contents_bytes_async(
@@ -594,14 +689,14 @@ class UsageIndicator extends PanelMenu.Button {
         }
     }
 
-    _createStaticItem(styleClass) {
+    _createStaticItem(styleClass, seccion = this.menu) {
         const item = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
             can_focus: false,
         });
         item.add_style_class_name('luse-static-item');
         item.add_style_class_name(styleClass);
-        this.menu.addMenuItem(item);
+        seccion.addMenuItem(item);
         if (this._buildingSettings)
             this._settingsItems.push(item);
         if (this._buildingInfo)
@@ -620,7 +715,23 @@ class UsageIndicator extends PanelMenu.Button {
         });
         this._backButton = this._createIconButton('go-previous-symbolic', T.volver, () => this._showView('main'));
         this._refreshButton = this._createIconButton('view-refresh-symbolic', T.actualizar, () => this.refresh(true));
-        this._infoButton = this._createIconButton('help-about-symbolic', T.informacion, () => this._showView('info'));
+        const infoIcono = new St.Widget({layout_manager: new Clutter.BinLayout(), style_class: 'luse-info-icon'});
+        infoIcono.add_child(new St.Icon({
+            icon_name: 'help-about-symbolic',
+            icon_size: 16,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._erroresPunto = new St.Widget({
+            visible: false,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.START,
+            style_class: 'luse-dot',
+        });
+        infoIcono.add_child(this._erroresPunto);
+        this._infoButton = this._createIconButton(infoIcono, T.informacion, () => this._showView('info'));
         this._settingsButton = this._createIconButton('emblem-system-symbolic', T.configuracion, () => this._showView('settings'));
         this._logo = new St.Icon({
             gicon: icono('luse'),
@@ -637,13 +748,13 @@ class UsageIndicator extends PanelMenu.Button {
         item.add_child(row);
     }
 
-    _createIconButton(iconName, accessibleName, callback) {
+    _createIconButton(icon, accessibleName, callback) {
         const button = new St.Button({
             can_focus: true,
             reactive: true,
             accessible_name: accessibleName,
             style_class: 'luse-icon-button',
-            child: new St.Icon({icon_name: iconName, icon_size: 16}),
+            child: typeof icon === 'string' ? new St.Icon({icon_name: icon, icon_size: 16}) : icon,
         });
         this._connect(button, 'clicked', callback);
         return button;
@@ -787,7 +898,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createServiceMenu(name, gicon) {
-        const item = this._createStaticItem('luse-service-item');
+        const item = this._createStaticItem('luse-service-item', this._lista);
         const content = new St.BoxLayout({
             vertical: true,
             x_expand: true,
@@ -881,7 +992,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createEmptyState() {
-        this._emptyItem = this._createStaticItem('luse-empty-item');
+        this._emptyItem = this._createStaticItem('luse-empty-item', this._lista);
         const label = new St.Label({
             text: T.iniciarSesion,
             x_expand: true,
@@ -935,7 +1046,7 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createLoginRow(name, gicon) {
-        const item = this._createStaticItem('luse-service-item');
+        const item = this._createStaticItem('luse-service-item', this._lista);
         const row = new St.BoxLayout({x_expand: true, style_class: 'luse-service-top'});
         const logo = new St.Icon({gicon, icon_size: MENU_INDICATOR_SIZE, y_align: Clutter.ActorAlign.CENTER});
         logo.opacity = 128;
@@ -1405,7 +1516,7 @@ class UsageIndicator extends PanelMenu.Button {
         section(T.cuentasTitulo);
         this._accountsBox = new St.BoxLayout({vertical: true, x_expand: true});
         destino.add_child(this._accountsBox);
-        const agregar = new St.BoxLayout({style_class: 'luse-chips'});
+        const agregar = this._crearChips();
         for (const servicio of ['Claude', 'Codex']) {
             const chip = this._createChip(`+ ${servicio}`, () => this._cuentaAccion('--agregar-cuenta', servicio));
             chip.add_style_class_name('luse-chip-wide');
@@ -1429,7 +1540,7 @@ class UsageIndicator extends PanelMenu.Button {
         row(T.mostrar, this._usageSegment.actor);
         row(T.panel, this._layoutSegment.actor);
         this._metricChips = {};
-        const metrics = new St.BoxLayout({style_class: 'luse-chips'});
+        const metrics = this._crearChips();
         for (const metric of Object.keys(this._metrics)) {
             const chip = this._createChip(metric.toUpperCase(), () => {
                 this._metrics[metric] = !this._metrics[metric];
@@ -1449,8 +1560,13 @@ class UsageIndicator extends PanelMenu.Button {
         explanation.opacity = 178;
         destino.add_child(explanation);
 
-        this._accountChipsBox = new St.BoxLayout({style_class: 'luse-chips'});
-        row(T.cuentas, this._accountChipsBox);
+        const cuentas = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-setting-stack'});
+        cuentas.add_child(new St.Label({text: T.cuentas}));
+        this._accountChipsBox = this._crearChips({x_expand: true}, false);
+        const selector = new St.BoxLayout({vertical: true, x_expand: true});
+        selector.add_child(this._accountChipsBox);
+        cuentas.add_child(this._crearScroll(selector, 'luse-selector'));
+        destino.add_child(cuentas);
 
         this._fromStepper = this._createStepper(-1, 1, delta => {
             const desde = Math.max(0, Math.min(23, this._desde() + delta));
@@ -1467,7 +1583,7 @@ class UsageIndicator extends PanelMenu.Button {
         row(T.hasta, this._untilStepper.actor);
 
         this._dayChips = [];
-        const days = new St.BoxLayout({style_class: 'luse-chips'});
+        const days = this._crearChips();
         for (const [index, letter] of T.letrasDias.entries()) {
             const chip = this._createChip(letter, () => {
                 const dias = (this._renovar.dias ?? []).filter(day => day !== index);
@@ -1526,7 +1642,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._avisosNota.opacity = 178;
         this._avisosBox.add_child(this._avisosNota);
         this._umbralChips = {};
-        const umbrales = new St.BoxLayout({style_class: 'luse-chips'});
+        const umbrales = this._crearChips();
         for (const umbral of UMBRALES) {
             const chip = this._createChip(String(umbral), () => {
                 const actuales = (this._avisos.umbrales ?? []).filter(u => u !== umbral);
@@ -1542,18 +1658,14 @@ class UsageIndicator extends PanelMenu.Button {
         umbralFila.add_child(umbrales);
         this._avisosBox.add_child(umbralFila);
         this._eventChips = {};
-        const eventos = new St.BoxLayout({vertical: true, style_class: 'luse-chips'});
-        for (const grupo of [EVENTOS.slice(0, 3), EVENTOS.slice(3)]) {
-            const fila = new St.BoxLayout({style_class: 'luse-chips', x_align: Clutter.ActorAlign.END});
-            for (const evento of grupo) {
-                const chip = this._createChip(T.eventos[evento], () => this._cambiarAvisos({
-                    eventos: {...this._avisos.eventos, [evento]: this._avisos.eventos?.[evento] === false},
-                }));
-                chip.add_style_class_name('luse-chip-wide');
-                this._eventChips[evento] = chip;
-                fila.add_child(chip);
-            }
-            eventos.add_child(fila);
+        const eventos = this._crearChips();
+        for (const evento of EVENTOS) {
+            const chip = this._createChip(T.eventos[evento], () => this._cambiarAvisos({
+                eventos: {...this._avisos.eventos, [evento]: this._avisos.eventos?.[evento] === false},
+            }));
+            chip.add_style_class_name('luse-chip-wide');
+            this._eventChips[evento] = chip;
+            eventos.add_child(chip);
         }
         const eventoFila = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
         eventoFila.add_child(new St.Label({text: T.avisarDe, x_expand: true, y_align: Clutter.ActorAlign.START}));
@@ -1561,7 +1673,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._avisosBox.add_child(eventoFila);
         destino.add_child(this._avisosBox);
 
-        item.add_child(box);
+        this._settingsScroll = this._crearScroll(box, 'luse-scroll');
+        this._connect(ajuste(this._settingsScroll), 'notify::value', () => this._cerrarMenuCuenta());
+        item.add_child(this._settingsScroll);
     }
 
     _createInfo() {
@@ -1585,6 +1699,33 @@ class UsageIndicator extends PanelMenu.Button {
         section(T.funciones);
         this._infoBox = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'luse-info-list'});
         box.add_child(this._infoBox);
+
+        section(T.registro);
+        this._erroresVacio = new St.Label({text: T.sinErrores, x_expand: true, style_class: 'luse-note'});
+        this._erroresVacio.opacity = 178;
+        box.add_child(this._erroresVacio);
+        this._erroresLista = new St.BoxLayout({vertical: true, x_expand: true});
+        this._erroresScroll = this._crearScroll(this._erroresLista, 'luse-error-list');
+        box.add_child(this._erroresScroll);
+        this._erroresAcciones = new St.BoxLayout({x_align: Clutter.ActorAlign.END, style_class: 'luse-info-links'});
+        const borrar = this._createChip(T.borrar, () => this._luse(['--borrar-errores'], data => this._aplicarErrores(data)));
+        borrar.add_style_class_name('luse-chip-wide');
+        this._copiarInforme = this._createChip(T.copiarInforme, () => {
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this._informeErrores());
+            this._copiarInforme.child.text = T.copiado;
+            if (this._copiadoTimeoutId)
+                GLib.Source.remove(this._copiadoTimeoutId);
+            this._copiadoTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+                this._copiadoTimeoutId = 0;
+                this._copiarInforme.child.text = T.copiarInforme;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        this._copiarInforme.add_style_class_name('luse-chip-wide');
+        this._erroresAcciones.add_child(borrar);
+        this._erroresAcciones.add_child(this._copiarInforme);
+        box.add_child(this._erroresAcciones);
+        this._syncErrores();
 
         section(T.restablecer);
         const reset = new St.BoxLayout({x_expand: true, style_class: 'luse-setting-row'});
@@ -1620,7 +1761,64 @@ class UsageIndicator extends PanelMenu.Button {
             autor.add_child(enlace);
         }
         box.add_child(autor);
-        item.add_child(box);
+        this._infoScroll = this._crearScroll(box, 'luse-scroll');
+        item.add_child(this._infoScroll);
+    }
+
+    _cargarErrores() {
+        this._luse(['--errores'], data => this._aplicarErrores(data));
+    }
+
+    _aplicarErrores(data) {
+        this._errores = Array.isArray(data) ? data : [];
+        this._syncErrores();
+    }
+
+    _syncErrores() {
+        if (!this._erroresLista)
+            return;
+        const ultimo = Math.max(0, ...this._errores.map(error => error.ts || 0));
+        if (this._vista === 'info' && ultimo > this._erroresVistos) {
+            this._erroresVistos = ultimo;
+            this._savePreferences();
+        }
+        const nuevos = ultimo > this._erroresVistos;
+        this._erroresPunto.visible = nuevos;
+        this._infoButton.accessible_name = nuevos ? T.informacionErrores : T.informacion;
+        const hay = this._errores.length > 0;
+        this._erroresVacio.visible = !hay;
+        this._erroresScroll.visible = this._erroresAcciones.visible = hay;
+        this._erroresLista.destroy_all_children();
+        for (const [indice, error] of [...this._errores].reverse().entries()) {
+            const entrada = new St.BoxLayout({vertical: true, x_expand: true, style_class: indice ? 'luse-error luse-error-next' : 'luse-error'});
+            const cabecera = new St.BoxLayout({x_expand: true, style_class: 'luse-error-head'});
+            const origen = new St.Label({text: error.veces > 1 ? `${error.origen} ×${error.veces}` : `${error.origen ?? ''}`, x_expand: true, style_class: 'luse-note luse-error-origin'});
+            origen.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            const fecha = new St.Label({text: formatDate(error.ts), style_class: 'luse-note luse-data'});
+            fecha.opacity = 178;
+            cabecera.add_child(origen);
+            cabecera.add_child(fecha);
+            const mensaje = new St.Label({text: error.mensaje ?? '', x_expand: true, style_class: 'luse-note'});
+            mensaje.opacity = 178;
+            mensaje.clutter_text.line_wrap = true;
+            mensaje.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            mensaje.clutter_text.reactive = true;
+            mensaje.clutter_text.selectable = true;
+            mensaje.clutter_text.connect('key-press-event', (texto, event) => {
+                if (!(event.get_state() & Clutter.ModifierType.CONTROL_MASK) || ![Clutter.KEY_c, Clutter.KEY_C].includes(event.get_key_symbol()))
+                    return Clutter.EVENT_PROPAGATE;
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto.get_selection() || texto.text);
+                return Clutter.EVENT_STOP;
+            });
+            entrada.add_child(cabecera);
+            entrada.add_child(mensaje);
+            this._erroresLista.add_child(entrada);
+        }
+    }
+
+    _informeErrores() {
+        return [`LUSE ${this._version} · GNOME Shell ${Config.PACKAGE_VERSION}`, '', ...this._errores.map(error =>
+            `${new Date(error.ts * 1000).toISOString()} [${error.origen}]${error.veces > 1 ? ` ×${error.veces}` : ''}: ${error.mensaje}`)].join('\n');
     }
 
     _syncInfo() {
@@ -1725,14 +1923,46 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _createChip(label, callback) {
+        const texto = new St.Label({text: label, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+        texto.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         const chip = new St.Button({
-            label,
+            child: texto,
             can_focus: true,
             reactive: true,
+            accessible_name: label,
             style_class: 'luse-chip',
         });
         this._connect(chip, 'clicked', callback);
         return chip;
+    }
+
+    _crearChips(props = {}, alFinal = true) {
+        return new St.Widget({layout_manager: new Flujo(alFinal), y_align: Clutter.ActorAlign.CENTER, ...props});
+    }
+
+    _crearScroll(hijo, styleClass) {
+        const scroll = new St.ScrollView({
+            x_expand: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            style_class: styleClass,
+        });
+        const lienzo = new St.BoxLayout({vertical: true, x_expand: true});
+        lienzo.add_child(new Rigida({child: hijo, x_expand: true}));
+        if (scroll.add_actor)
+            scroll.add_actor(lienzo);
+        else
+            scroll.set_child(lienzo);
+        return scroll;
+    }
+
+    _limitarAltura() {
+        const monitor = Main.layoutManager.findIndexForActor(this);
+        const area = Main.layoutManager.getWorkAreaForMonitor(monitor >= 0 ? monitor : Main.layoutManager.primaryIndex);
+        const escala = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const margenes = this.menu.actor.margin_top + this.menu.actor.margin_bottom;
+        this.menu.actor.style = `max-height: ${Math.round((area.height - margenes) / escala)}px;`;
     }
 
     _createStepper(less, more, callback) {
@@ -1777,10 +2007,16 @@ class UsageIndicator extends PanelMenu.Button {
         this._logo.visible = main;
         this._syncServiceActors();
         this._syncResources();
-        if (vista === 'settings')
+        if (vista === 'settings') {
+            ajuste(this._settingsScroll).value = 0;
             this._syncRenovar();
-        if (vista === 'info')
+        }
+        if (vista === 'info') {
+            ajuste(this._infoScroll).value = 0;
             this._syncInfo();
+            this._syncErrores();
+            this._cargarErrores();
+        }
     }
 
     _setStepperEnabled(button, enabled) {
@@ -1804,6 +2040,11 @@ class UsageIndicator extends PanelMenu.Button {
             this._renovarIcon.add_style_class_name('luse-accent');
 
         this._accountChipsBox.destroy_all_children();
+        if (!(renovar.disponibles ?? []).length) {
+            const vacio = new St.Label({text: '–', style_class: 'luse-note'});
+            vacio.opacity = 178;
+            this._accountChipsBox.add_child(vacio);
+        }
         for (const name of renovar.disponibles ?? []) {
             const chip = this._createChip(renovar.etiquetas?.[name] ?? name, () => {
                 const cuentas = {...this._renovar.cuentas};
@@ -1886,6 +2127,7 @@ class UsageIndicator extends PanelMenu.Button {
             this._avisos = data;
             this._syncAvisos();
         });
+        this._cargarErrores();
     }
 
     _syncAvisos() {
@@ -2173,14 +2415,14 @@ class UsageIndicator extends PanelMenu.Button {
         for (const [index, name] of this._serviceOrder.entries()) {
             const service = this._services[name];
             this._panelBox.set_child_at_index(service.panel.box, index + 2);
-            this.menu.box.set_child_at_index(service.menu.item, index + 1);
+            this._lista.box.set_child_at_index(service.menu.item, index);
         }
         if (empty)
-            this.menu.box.set_child_at_index(this._emptyItem, 1);
-        let posicion = this._serviceOrder.length + (empty ? 2 : 1);
+            this._lista.box.set_child_at_index(this._emptyItem, 0);
+        let posicion = this._serviceOrder.length + (empty ? 1 : 0);
         for (const service of Object.values(this._services)) {
             if (service.login.item.visible)
-                this.menu.box.set_child_at_index(service.login.item, posicion++);
+                this._lista.box.set_child_at_index(service.login.item, posicion++);
         }
     }
 
@@ -2477,6 +2719,10 @@ class UsageIndicator extends PanelMenu.Button {
         if (this._pruebaTimeoutId) {
             GLib.Source.remove(this._pruebaTimeoutId);
             this._pruebaTimeoutId = 0;
+        }
+        if (this._copiadoTimeoutId) {
+            GLib.Source.remove(this._copiadoTimeoutId);
+            this._copiadoTimeoutId = 0;
         }
         this._stopSampling();
         this._gpuProcess?.force_exit();
