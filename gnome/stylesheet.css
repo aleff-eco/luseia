@@ -237,11 +237,16 @@
 }
 
 .luse-settings-item {
-    padding: 0 16px 16px;
+    padding: 0;
 }
 
 .luse-settings {
     spacing: 10px;
+    padding: 0 16px 16px;
+}
+
+.luse-scroll {
+    -st-vfade-offset: 16px;
 }
 
 .luse-section {
@@ -259,12 +264,9 @@
     spacing: 8px;
 }
 
-.luse-chips {
-    spacing: 4px;
-}
-
 .luse-chip {
     min-width: 28px;
+    max-width: 236px;
     height: 28px;
     padding: 0;
     border-radius: 99px;
@@ -300,6 +302,56 @@
 .luse-reset-confirm:focus {
     font-weight: 600;
     color: #ffffff;
+    background-color: #ed333b;
+}
+
+.luse-setting-stack {
+    spacing: 8px;
+}
+
+.luse-selector,
+.luse-error-list {
+    border-radius: 12px;
+    border: 1px solid rgba(127, 127, 127, 0.24);
+}
+
+.luse-selector {
+    min-height: 42px;
+    max-height: 128px;
+    padding: 6px;
+}
+
+.luse-error-list {
+    max-height: 176px;
+}
+
+.luse-error {
+    spacing: 2px;
+    padding: 8px 10px;
+}
+
+.luse-error-next {
+    border-top: 1px solid rgba(127, 127, 127, 0.24);
+}
+
+.luse-error-head {
+    spacing: 8px;
+}
+
+.luse-error-origin {
+    font-weight: 600;
+}
+
+.luse-info-icon {
+    width: 32px;
+    height: 32px;
+}
+
+.luse-dot {
+    width: 7px;
+    height: 7px;
+    margin: 6px;
+    border-radius: 99px;
     background-color: #ed333b;
 }
 
