@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import base64, fcntl, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, textwrap, threading, time, urllib.error, urllib.request
+import base64, fcntl, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, textwrap, threading, time, traceback, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -21,6 +21,7 @@ RECURSOS = os.path.join(HOME, ".cache", "luse", "recursos.json")
 PING = os.path.join(HOME, ".cache", "luse", "ping")
 UNIDADES = os.path.join(XDG_CONFIG, "systemd", "user")
 DEMONIO = os.path.join(HOME, ".cache", "luse", "demonio.pid")
+ERRORES = os.path.join(HOME, ".cache", "luse", "errores.json")
 AUTOSTART = os.path.join(XDG_CONFIG, "autostart", "luse-renovar.desktop")
 MARCA_CRON = "# luse-renovar"
 DIAS = "LMXJVSD"
@@ -135,6 +136,44 @@ def guardar(ruta, datos):
     with open(tmp, "w") as f:
         json.dump(datos, f)
     os.replace(tmp, ruta)
+
+
+def agregar_error(lista, origen, mensaje, ahora):
+    mensaje = str(mensaje or "").strip()[:2000]
+    ultimo = lista[-1] if lista else None
+    if ultimo and ultimo.get("origen") == origen and ultimo.get("mensaje") == mensaje:
+        ultimo.update(veces=ultimo.get("veces", 1) + 1, ts=ahora)
+    else:
+        lista.append({"ts": ahora, "origen": origen, "mensaje": mensaje})
+    return lista[-100:]
+
+
+def registrar_error(origen, mensaje, ruta=ERRORES):
+    if not str(mensaje or "").strip():
+        return
+    try:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta + ".lock", "a") as candado:
+            fcntl.flock(candado, fcntl.LOCK_EX)
+            lista = leer(ruta)
+            guardar(ruta, agregar_error(lista if isinstance(lista, list) else [], origen, mensaje, time.time()))
+    except OSError:
+        pass
+
+
+def borrar_errores(ruta=ERRORES):
+    try:
+        os.remove(ruta)
+    except OSError:
+        pass
+
+
+def capturar_fallo(tipo, valor, rastro):
+    if not issubclass(tipo, (KeyboardInterrupt, BrokenPipeError)):
+        lugar = traceback.extract_tb(rastro)[-1] if rastro else None
+        donde = f" (luse:{lugar.lineno} {lugar.name})" if lugar else ""
+        registrar_error("luse", "".join(traceback.format_exception_only(tipo, valor)).strip() + donde)
+    sys.__excepthook__(tipo, valor, rastro)
 
 
 def recibir(rl, transcript, ruta=LOCAL):
@@ -449,8 +488,18 @@ def eliminar_cuenta(cid):
 
 
 def en_uso(servicio):
-    r = subprocess.run(["pgrep", "-x", CLI[servicio]], capture_output=True) if shutil.which("pgrep") else None
-    return bool(r and r.returncode == 0)
+    if not shutil.which("pgrep"):
+        return False
+    pids = subprocess.run(["pgrep", "-x", CLI[servicio]], capture_output=True, text=True).stdout.split()
+    return any(not token_propio(pid) for pid in pids)
+
+
+def token_propio(pid):
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            return b"\0CLAUDE_CODE_OAUTH_TOKEN=" in b"\0" + f.read()
+    except OSError:
+        return False
 
 
 def intercambiar(a, b):
@@ -643,6 +692,8 @@ def renovar():
             if t is not None and t <= time.time():
                 fallos, res = e.get("fallos", 0), ping(c, cfg)
                 anotar(estado, nombre, res, time.time())
+                if not res["ok"]:
+                    registrar_error("Fresh Start", f"{nombre}: {res.get('error') or 'error'}")
                 etiqueta = info[nombre]["etiqueta"]
                 avisos += con_estado_avisos(lambda ea: avisos_ping(etiqueta, res, fallos, cfg, time.time(), ea))
                 t = momento(cfg, datos.get(nombre, {}), e, time.time())
@@ -1653,6 +1704,7 @@ def recursos():
 
 
 def main():
+    sys.excepthook = capturar_fallo
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     try:
         ejecutar()
@@ -1704,6 +1756,11 @@ def ejecutar():
     if "--renovar-config" in sys.argv:
         i = sys.argv.index("--renovar-config")
         return print(json.dumps(renovar_config(sys.argv[i + 1] if i + 1 < len(sys.argv) else "{}")))
+    if "--errores" in sys.argv:
+        return print(json.dumps(leer(ERRORES) or []))
+    if "--borrar-errores" in sys.argv:
+        borrar_errores()
+        return print("[]")
     if "--cuentas" in sys.argv:
         return print(json.dumps(cuentas_info()))
     tipos = {"--activar-cuentas": dict, "--editar-cuentas": dict, "--ordenar-cuentas": list}
@@ -1719,10 +1776,16 @@ def ejecutar():
                 except ValueError:
                     valor = None
                 valor = valor if isinstance(valor, tipos[bandera]) else tipos[bandera]()
-            return print(json.dumps(fn(valor)))
+            r = fn(valor)
+            if isinstance(r, dict) and r.get("ok") is False:
+                registrar_error(bandera.strip("-"), r.get("mensaje"))
+            return print(json.dumps(r))
     if "--iniciar-sesion" in sys.argv:
         i = sys.argv.index("--iniciar-sesion")
-        return print(json.dumps(iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")))
+        r = iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")
+        if not r.get("ok"):
+            registrar_error("iniciar-sesion", r.get("mensaje"))
+        return print(json.dumps(r))
     if "--restablecer" in sys.argv:
         return print(json.dumps(restablecer()))
     if "--recursos" in sys.argv:

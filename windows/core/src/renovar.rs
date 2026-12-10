@@ -1,4 +1,4 @@
-use crate::{avisos, closego, cuentas, ping, rutas, statusline, tarea, uso};
+use crate::{avisos, closego, cuentas, errores, ping, rutas, statusline, tarea, uso};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -223,6 +223,9 @@ pub fn tick() -> Option<f64> {
             let res = ping::ping(nombre, &cfg);
             let fallos_antes = e.fallos;
             anotar(&mut estado, nombre, &res, rutas::ahora());
+            if !res.ok {
+                errores::registrar("Fresh Start", &format!("{nombre}: {}", res.error.as_deref().unwrap_or("error")));
+            }
             avisos::resultado_fresh(nombre, &res, &cfg, rutas::ahora(), fallos_antes);
             let e = estado.cuentas.get(nombre).cloned().unwrap_or_default();
             t = momento(&cfg, &d, &e, rutas::ahora());

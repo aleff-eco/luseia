@@ -286,6 +286,14 @@ Para compilar el instalador de Windows en local, compila antes el comando de la 
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
 
+## Novedades de la 1.3.4
+
+- **Muchas cuentas sin desbordarse:** con 5, 10 o más cuentas solo se desplaza la lista; la cabecera, Close & Go, Fresh Start y la barra de recursos quedan fijos, y la ventana nunca pasa del alto de la pantalla.
+- **Cuentas de Fresh Start** debajo de su título, en un recuadro que crece con ellas y se desplaza a partir de unas filas, sin encimarse con el texto ni con los días.
+- **Registro de errores** en la página de información (ⓘ): fallos, cierres inesperados y errores de Fresh Start con fecha, origen y repeticiones, con **Copiar informe** para reportarlos. Un punto rojo en ⓘ avisa si hay errores nuevos. En la terminal: `luse --errores`.
+- **Usar en la terminal** funciona en Windows aunque tengas abierta la app de escritorio de Claude: antes la confundía con Claude Code en ejecución y no dejaba cambiar de cuenta.
+- **Iniciar con Windows:** si la bandeja aún no está lista al iniciar sesión, LUSE reintenta en lugar de quedarse sin icono, y los fallos al activarlo quedan en el registro.
+
 ## Novedades de la 1.3.3
 
 - **Iniciar con Windows** vuelve a registrarse una sola vez, al activarlo, y LUSE ya no espera al arrancar. Esa espera y reescribir la entrada de inicio en cada arranque hacían que algunos antivirus lo marcaran como sospechoso.

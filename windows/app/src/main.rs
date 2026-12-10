@@ -3,7 +3,7 @@
 mod icono;
 mod recursos;
 
-use luse_core::{avisos, closego, cuentas, renovar, rutas, statusline, terminal, uso};
+use luse_core::{avisos, closego, cuentas, errores, renovar, rutas, statusline, terminal, uso};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -125,7 +125,7 @@ fn texto_bandeja(detalle: &cuentas::Detalle, d: Option<&uso::Datos>) -> String {
     texto
 }
 
-fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) {
+fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) -> bool {
     let preferencias = preferencias_guardadas();
     let libre = preferencias["libre"].as_bool().unwrap_or(false);
     let circulo = preferencias["circulo"].as_bool().unwrap_or(false);
@@ -155,22 +155,25 @@ fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) {
         }
         *compartido.bandejas.lock().unwrap() = creadas;
     }
+    let mut ok = true;
     for id in &visibles {
+        let Some(t) = app.tray_by_id(id) else {
+            ok = false;
+            continue;
+        };
         if id == "luse" {
-            if let Some(t) = app.tray_by_id(id) {
-                let _ = t.set_icon(Some(icono::dibujar("LUSE", None, None, None, false, claro, circulo)));
-                let _ = t.set_tooltip(Some("LUSE"));
-                let _ = t.set_visible(true);
-            }
+            ok &= t.set_icon(Some(icono::dibujar("LUSE", None, None, None, false, claro, circulo))).is_ok();
+            let _ = t.set_tooltip(Some("LUSE"));
+            let _ = t.set_visible(true);
             continue;
         }
         let Some(detalle) = detalles.get(id) else { continue };
-        if let Some(t) = app.tray_by_id(id) {
-            let d = datos.get(id);
-            let valor = d.and_then(|d| d.sesion).map(|v| if libre { 100.0 - v } else { v });
-            let multiple = d.is_some_and(|datos| datos.multiple)
-                || detalles.values().filter(|otra| otra.activa && otra.servicio == detalle.servicio).count() > 1;
-            let _ = t.set_icon(Some(icono::dibujar(
+        let d = datos.get(id);
+        let valor = d.and_then(|d| d.sesion).map(|v| if libre { 100.0 - v } else { v });
+        let multiple = d.is_some_and(|datos| datos.multiple)
+            || detalles.values().filter(|otra| otra.activa && otra.servicio == detalle.servicio).count() > 1;
+        ok &= t
+            .set_icon(Some(icono::dibujar(
                 &detalle.servicio,
                 valor,
                 d.and_then(|d| d.sesion),
@@ -178,18 +181,34 @@ fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) {
                 multiple,
                 claro,
                 circulo,
-            )));
-            let _ = t.set_tooltip(Some(texto_bandeja(detalle, d)));
-            let _ = t.set_visible(true);
+            )))
+            .is_ok();
+        let _ = t.set_tooltip(Some(texto_bandeja(detalle, d)));
+        let _ = t.set_visible(true);
+    }
+    if !ok {
+        let fallidas = std::mem::take(&mut *compartido.bandejas.lock().unwrap());
+        for id in fallidas {
+            let _ = app.remove_tray_by_id(&id);
         }
     }
+    ok
 }
 
 fn ciclo(app: AppHandle) {
     let aviso = app.state::<Compartido>().aviso.clone();
     loop {
         let datos = uso::consultar(true, false);
-        actualizar_bandeja(&app, &datos);
+        // Fix bandeja al iniciar Windows
+        let mut intentos = 0;
+        while !actualizar_bandeja(&app, &datos) {
+            intentos += 1;
+            if intentos == 24 {
+                errores::registrar("bandeja", "Windows no aceptó el icono de la bandeja tras 2 min de reintentos");
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        }
         let _ = app.emit("datos", &datos);
         let proximo = renovar::tick();
         let _ = app.emit("renovar", renovar::estado_json());
@@ -305,7 +324,9 @@ async fn restablecer(app: AppHandle) -> Value {
         }
         let estado = renovar::restablecer();
         let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false, "circulo": false}));
-        let _ = app.autolaunch().enable();
+        if let Err(error) = app.autolaunch().enable() {
+            errores::registrar("Iniciar con Windows", &error.to_string());
+        }
         actualizar_bandeja(&app, &uso::consultar(false, false));
         despertar(&compartido);
         estado
@@ -404,14 +425,18 @@ fn eliminar_cuenta(app: AppHandle, id: String) -> Value {
 }
 
 #[tauri::command]
-fn usar_cuenta(app: AppHandle, id: String) -> Result<Value, String> {
-    let resultado = cuentas::usar(&id)?;
-    let datos = uso::consultar(false, false);
-    actualizar_bandeja(&app, &datos);
-    let _ = app.emit("datos", &datos);
-    let _ = app.emit("renovar", renovar::estado_json());
-    despertar(&app.state::<Compartido>());
-    Ok(resultado)
+async fn usar_cuenta(app: AppHandle, id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let resultado = cuentas::usar(&id)?;
+        let datos = uso::consultar(false, false);
+        actualizar_bandeja(&app, &datos);
+        let _ = app.emit("datos", &datos);
+        let _ = app.emit("renovar", renovar::estado_json());
+        despertar(&app.state::<Compartido>());
+        Ok(resultado)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -472,7 +497,10 @@ fn guardar_preferencias(app: AppHandle, cambios: Value) -> Value {
         }
     }
     if let Some(inicio) = cambios["inicio"].as_bool() {
-        let _ = if inicio { app.autolaunch().enable() } else { app.autolaunch().disable() };
+        let resultado = if inicio { app.autolaunch().enable() } else { app.autolaunch().disable() };
+        if let Err(error) = resultado {
+            errores::registrar("Iniciar con Windows", &error.to_string());
+        }
     }
     let _ = rutas::guardar(&rutas::preferencias(), &p);
     actualizar_bandeja(&app, &uso::consultar(false, false));
@@ -490,12 +518,28 @@ fn ajustar_alto(app: AppHandle, alto: f64) {
 }
 
 #[tauri::command]
+fn errores_lista() -> Vec<Value> {
+    errores::lista()
+}
+
+#[tauri::command]
+fn registrar_error(origen: String, mensaje: String) {
+    errores::registrar(&origen, &mensaje);
+}
+
+#[tauri::command]
+fn borrar_errores() {
+    errores::borrar();
+}
+
+#[tauri::command]
 fn salir(app: AppHandle) {
     closego::desactivar();
     app.exit(0);
 }
 
 fn main() {
+    errores::capturar_panicos("app");
     let args: Vec<String> = std::env::args().collect();
     if let Some(codigo) = luse_core::cli::ejecutar(&args) {
         std::process::exit(codigo);
@@ -532,13 +576,18 @@ fn main() {
             abrir,
             info,
             ajustar_alto,
+            errores_lista,
+            registrar_error,
+            borrar_errores,
             salir
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             closego::desactivar();
             if !rutas::preferencias().exists() {
-                let _ = handle.autolaunch().enable();
+                if let Err(error) = handle.autolaunch().enable() {
+                    errores::registrar("Iniciar con Windows", &error.to_string());
+                }
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = statusline::instalar(&exe);
                 }

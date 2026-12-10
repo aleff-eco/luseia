@@ -21,6 +21,7 @@ const TEXTOS = es ? {
     inicioWindows: 'Iniciar con Windows', comandoLuse: 'Comando luse', instalado: 'Instalado', noInstalado: 'No instalado',
     escribeLuse: 'Escribe luse en la terminal', reinstalar: 'Reinstala LUSE para agregarlo', cuentasActivas: 'Cuentas activas',
     deTotal: (a, t) => `${a} de ${t}`, notaNtfy: 'Instala ntfy para recibir avisos en tu celular.',
+    copiarInforme: 'Copiar informe', informacionErrores: 'Información: hay errores nuevos',
     notaQr: 'Escanéalo para ver el tema en el celular. Luego, en la app ntfy, toca + y suscríbete a ese tema.',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
@@ -41,6 +42,7 @@ const TEXTOS = es ? {
     inicioWindows: 'Start with Windows', comandoLuse: 'luse command', instalado: 'Installed', noInstalado: 'Not installed',
     escribeLuse: 'Type luse in the terminal', reinstalar: 'Reinstall LUSE to add it', cuentasActivas: 'Active accounts',
     deTotal: (a, t) => `${a} of ${t}`, notaNtfy: 'Install ntfy to receive alerts on your phone.',
+    copiarInforme: 'Copy report', informacionErrores: 'Information: new errors',
     notaQr: 'Scan to view the topic on your phone. Then, in ntfy, tap + and subscribe to that topic.',
 };
 const ETIQUETAS_EN = {
@@ -53,6 +55,7 @@ const ETIQUETAS_EN = {
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
     funciones: 'Features', creditos: 'Credits', creador: 'Creator of LUSE', portafolio: 'Portfolio',
     avisarAl: 'Alert at', avisarDe: 'Alert me about',
+    registro: 'Error log', sinErrores: 'No errors logged', borrar: 'Clear', copiarInforme: 'Copy report',
 };
 const EVENTOS = es
     ? [['estado', 'Cambios'], ['fresh', 'Inicios'], ['fallo', 'Fallos'], ['uso', 'Uso'], ['listo', 'Listo'], ['sesion', 'Sesión']]
@@ -60,7 +63,14 @@ const EVENTOS = es
 const PESTANAS = ['general', 'fresh', 'avisos'];
 
 const $ = id => document.getElementById(id);
-const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, pagina: 'principal', cuentas: {}, info: {}};
+const estado = {datos: {}, renovar: {}, avisos: {}, prefs: {}, closeGo: false, logos: {}, pagina: 'principal', cuentas: {}, info: {}, errores: []};
+
+function registrarError(origen, error) {
+    const mensaje = error?.stack || error?.message || String(error ?? '');
+    invoke('registrar_error', {origen, mensaje}).then(cargarErrores).catch(() => {});
+}
+window.addEventListener('error', e => registrarError('interfaz', e.error || e.message));
+window.addEventListener('unhandledrejection', e => registrarError('interfaz', e.reason));
 let editandoCuenta = null;
 
 const hora = h => `${String(h % 24).padStart(2, '0')}:00`;
@@ -158,7 +168,10 @@ function arrastrarCuenta(evento, asa, nombre, origen) {
         fila.classList.toggle('soltar-antes', util && destino === i);
         fila.classList.toggle('soltar-despues', util && destino === filas.length && i === filas.length - 1);
     });
+    const panel = asa.closest('.panel-ajustes');
     asa.onpointermove = e => {
+        const caja = panel.getBoundingClientRect();
+        panel.scrollTop += e.clientY < caja.top + 32 ? -12 : e.clientY > caja.bottom - 32 ? 12 : 0;
         destino = filas.filter(fila => {
             const caja = fila.getBoundingClientRect();
             return e.clientY > caja.top + caja.height / 2;
@@ -182,11 +195,18 @@ function abrirMenuCuenta(nombre) {
     const menu = $('servicios-config').querySelector('.menu-cuenta');
     if (!menu)
         return;
-    const caja = menu.getBoundingClientRect();
-    if (caja.bottom > $('app').offsetHeight && caja.top - caja.height - 48 > 0)
-        menu.classList.add('arriba');
+    colocarMenu(menu);
     ajustarAlto();
     requestAnimationFrame(() => menu.querySelector('.menu-opcion:not(:disabled)')?.focus());
+}
+
+function colocarMenu(menu) {
+    const fila = menu.parentElement.getBoundingClientRect();
+    const alto = menu.offsetHeight;
+    const arriba = fila.top + 40 + alto + 16 > altoMaximo() && fila.top - alto > 8;
+    menu.classList.toggle('arriba', arriba);
+    menu.style.top = `${arriba ? fila.top - alto : fila.top + 40}px`;
+    menu.style.right = `${document.documentElement.clientWidth - fila.right}px`;
 }
 
 function cerrarMenuCuenta() {
@@ -276,6 +296,7 @@ const INSTALAR = {Claude: 'irm https://claude.ai/install.ps1 | iex', Codex: 'npm
 let revisando = 0;
 let ocultarError = 0;
 function mostrarError(texto) {
+    registrarError('interfaz', texto);
     $('error-sesion').textContent = texto;
     $('error-sesion').hidden = false;
     ajustarAlto();
@@ -320,6 +341,7 @@ function pintarRenovar() {
     cuentas.replaceChildren(...(r.disponibles || []).map(nombre => {
         const cuenta = estado.cuentas[nombre] || {servicio: nombre, iniciales: ''};
         const chip = elemento('button', 'chip', tituloCuenta(cuenta));
+        chip.title = [tituloCuenta(cuenta), cuenta.nombre].filter(Boolean).join(' · ');
         chip.setAttribute('aria-pressed', String(r.cuentas?.[nombre] === true));
         chip.onclick = () => cambiarRenovar({cuentas: {...r.cuentas, [nombre]: r.cuentas?.[nombre] !== true}});
         return chip;
@@ -424,7 +446,9 @@ function pintarServiciosConfiguracion() {
             campo.onblur = () => terminar(true);
             texto.append(campo);
         } else {
-            texto.append(elemento('strong', '', cuenta.nombre || cuenta.original || cuenta.servicio));
+            const nombreCuenta = elemento('strong', '', cuenta.nombre || cuenta.original || cuenta.servicio);
+            nombreCuenta.title = nombreCuenta.textContent;
+            texto.append(nombreCuenta);
         }
         const detalle = elemento('small', 'cuenta-detalle', [cuenta.servicio, cuenta.sesion ? cuenta.plan : TEXTOS.sinSesion].filter(Boolean).join(' · '));
         if (!cuenta.barra)
@@ -679,13 +703,15 @@ async function muestrear() {
     $('gpu-propio').textContent = carga(r.propio?.gpu);
 }
 
+const altoMaximo = () => Math.max(200, Math.min(900, screen.availHeight - 16));
+
 let ajustePendiente = 0;
 function ajustarAlto() {
     cancelAnimationFrame(ajustePendiente);
     ajustePendiente = requestAnimationFrame(() => {
         const menu = document.querySelector('.menu-cuenta');
         const alto = Math.max($('app').offsetHeight, menu ? menu.getBoundingClientRect().bottom + 16 : 0);
-        invoke('ajustar_alto', {alto});
+        invoke('ajustar_alto', {alto: Math.min(alto, altoMaximo())});
     });
 }
 
@@ -762,6 +788,38 @@ function pintarInfo() {
     }));
 }
 
+const fechaCorta = ts => new Date(ts * 1000).toLocaleString(navigator.language, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false});
+
+async function cargarErrores() {
+    estado.errores = await invoke('errores_lista');
+    const ultimo = Math.max(0, ...estado.errores.map(e => e.ts || 0));
+    if (estado.pagina === 'info')
+        localStorage.setItem('luse-errores-vistos', String(ultimo));
+    const nuevos = ultimo > Number(localStorage.getItem('luse-errores-vistos') || 0);
+    $('boton-info').classList.toggle('con-errores', nuevos);
+    $('boton-info').setAttribute('aria-label', nuevos ? TEXTOS.informacionErrores : TEXTOS.informacion);
+    pintarErrores();
+}
+
+function pintarErrores() {
+    const lista = [...estado.errores].reverse();
+    $('registro-vacio').hidden = lista.length > 0;
+    $('registro-lista').hidden = $('registro-acciones').hidden = lista.length === 0;
+    $('registro-lista').replaceChildren(...lista.map(e => {
+        const item = elemento('li');
+        const cabecera = elemento('div', 'registro-cabecera');
+        cabecera.append(elemento('strong', '', e.veces > 1 ? `${e.origen} ×${e.veces}` : e.origen), elemento('small', '', fechaCorta(e.ts)));
+        item.append(cabecera, elemento('p', 'registro-mensaje', e.mensaje));
+        return item;
+    }));
+    ajustarAlto();
+}
+
+function informeErrores() {
+    const lineas = estado.errores.map(e => `${new Date(e.ts * 1000).toISOString()} [${e.origen}]${e.veces > 1 ? ` ×${e.veces}` : ''} v${e.version}: ${e.mensaje}`);
+    return [`LUSE ${estado.info.version || ''}`, navigator.userAgent, '', ...lineas].join('\n');
+}
+
 function mostrarPagina(pagina) {
     estado.pagina = pagina;
     cerrarMenuCuenta();
@@ -774,8 +832,10 @@ function mostrarPagina(pagina) {
     $('boton-info').hidden = !principal;
     $('logo-luse').hidden = !principal;
     $('titulo').textContent = {principal: TEXTOS.cabecera, ajustes: TEXTOS.configuracion, info: TEXTOS.informacion}[pagina];
-    if (pagina === 'info')
+    if (pagina === 'info') {
         pintarInfo();
+        cargarErrores();
+    }
     ajustarAlto();
 }
 
@@ -801,6 +861,7 @@ async function alMostrar() {
     refrescar(false);
     muestrear();
     cargarCuentas();
+    cargarErrores();
 }
 
 async function iniciar() {
@@ -812,6 +873,14 @@ async function iniciar() {
     for (const nombre of ['notaNtfy', 'notaQr'])
         document.querySelector(`[data-t="${nombre}"]`).textContent = TEXTOS[nombre];
     $('titulo').textContent = TEXTOS.cabecera;
+    const fijarAltoMaximo = () => document.documentElement.style.setProperty('--alto-max', `${altoMaximo()}px`);
+    fijarAltoMaximo();
+    window.addEventListener('resize', fijarAltoMaximo);
+    for (const panel of document.querySelectorAll('.desplazable, .panel-ajustes, #info'))
+        panel.addEventListener('scroll', () => {
+            if (!document.querySelector('.asa:active'))
+                cerrarMenuCuenta();
+        }, {passive: true});
     for (const nombre of ['Claude', 'Codex'])
         estado.logos[nombre] = await invoke('logo', {servicio: nombre});
     $('icono-closego').innerHTML = await invoke('logo', {servicio: 'closego'});
@@ -859,6 +928,15 @@ async function iniciar() {
     };
     $('hasta').onchange = e => cambiarRenovar({hasta: Number(e.target.value)});
     $('restablecer').onclick = restablecer;
+    $('copiar-registro').onclick = async () => {
+        await navigator.clipboard.writeText(informeErrores());
+        $('copiar-registro').textContent = TEXTOS.copiado;
+        setTimeout(() => $('copiar-registro').textContent = TEXTOS.copiarInforme, 1500);
+    };
+    $('borrar-registro').onclick = async () => {
+        await invoke('borrar_errores');
+        await cargarErrores();
+    };
     $('agregar-claude').onclick = () => agregarCuenta('Claude');
     $('agregar-codex').onclick = () => agregarCuenta('Codex');
     $('inicio').onclick = () => cambiarPreferencias({inicio: estado.prefs.inicio !== true});
@@ -897,7 +975,8 @@ async function iniciar() {
             estado.closeGo = await invoke('close_go', {activar});
         } catch (error) {
             estado.closeGo = !activar;
-            console.error(error);
+            if (error !== 'sin-tapa')
+                registrarError('Close & Go', error);
         } finally {
             $('closego').disabled = false;
             interruptor('closego', estado.closeGo);
@@ -936,6 +1015,7 @@ async function iniciar() {
     pintarRenovar();
     estado.avisos = await invoke('avisos_estado');
     pintarAvisos();
+    cargarErrores();
     setInterval(() => {
         if (document.visibilityState === 'visible')
             muestrear();

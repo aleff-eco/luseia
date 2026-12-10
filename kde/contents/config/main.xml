@@ -8,5 +8,6 @@
     <entry name="verCpu" type="Bool"><default>true</default></entry>
     <entry name="verRam" type="Bool"><default>true</default></entry>
     <entry name="verGpu" type="Bool"><default>true</default></entry>
+    <entry name="erroresVistos" type="Double"><default>0</default></entry>
   </group>
 </kcfg>

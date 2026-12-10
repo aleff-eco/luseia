@@ -503,6 +503,7 @@ fn procesos_en_ejecucion(servicio: &str) -> bool {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
+    use std::os::windows::process::CommandExt;
     let buscado = format!("{}.exe", servicio.to_ascii_lowercase());
     let mut encontrado = false;
     unsafe {
@@ -513,7 +514,7 @@ fn procesos_en_ejecucion(servicio: &str) -> bool {
             let mut hay = Process32FirstW(foto, &mut entrada) != 0;
             while hay {
                 let largo = entrada.szExeFile.iter().position(|c| *c == 0).unwrap_or(entrada.szExeFile.len());
-                if String::from_utf16_lossy(&entrada.szExeFile[..largo]).eq_ignore_ascii_case(&buscado) {
+                if String::from_utf16_lossy(&entrada.szExeFile[..largo]).eq_ignore_ascii_case(&buscado) && !de_claude_desktop(entrada.th32ProcessID) {
                     encontrado = true;
                     break;
                 }
@@ -525,15 +526,36 @@ fn procesos_en_ejecucion(servicio: &str) -> bool {
     if encontrado {
         return true;
     }
-    let filtro = format!("$s='{}'; @(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -ieq 'node.exe' -and $_.CommandLine -match $s }}).Count", servicio.to_ascii_lowercase());
+    let paquete = if servicio == "Claude" { "@anthropic-ai[\\\\/]claude-code" } else { "@openai[\\\\/]codex" };
+    let filtro = format!("$s='{paquete}'; @(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -ieq 'node.exe' -and $_.CommandLine -match $s }}).Count");
     Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &filtro])
         .stdin(Stdio::null())
+        .creation_flags(0x0800_0000)
         .output()
         .ok()
         .and_then(|salida| String::from_utf8(salida.stdout).ok())
         .and_then(|texto| texto.trim().parse::<u32>().ok())
         .is_some_and(|cuenta| cuenta > 0)
+}
+
+#[cfg(windows)]
+fn de_claude_desktop(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut ruta = [0u16; 1024];
+    let mut largo = ruta.len() as u32;
+    let leida = unsafe {
+        let proceso = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if proceso.is_null() {
+            return false;
+        }
+        let leida = QueryFullProcessImageNameW(proceso, PROCESS_NAME_WIN32, ruta.as_mut_ptr(), &mut largo) != 0;
+        CloseHandle(proceso);
+        leida
+    };
+    let ruta = String::from_utf16_lossy(&ruta[..largo as usize]).to_ascii_lowercase();
+    leida && ["\\anthropicclaude\\", "\\windowsapps\\claude_", "\\claude\\claude-code\\"].iter().any(|parte| ruta.contains(parte))
 }
 
 #[cfg(not(windows))]
