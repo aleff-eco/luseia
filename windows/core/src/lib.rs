@@ -2,6 +2,7 @@ pub mod avisos;
 pub mod cli;
 pub mod closego;
 pub mod cuentas;
+pub mod errores;
 pub mod ping;
 pub mod renovar;
 pub mod rutas;

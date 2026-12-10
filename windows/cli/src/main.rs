@@ -461,6 +461,7 @@ fn comando_avisos(args: &[String]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    luse_core::errores::capturar_panicos("CLI");
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a.starts_with("--")) {
         if let Some(codigo) = luse_core::cli::ejecutar(&args) {

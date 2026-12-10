@@ -27,9 +27,11 @@
 
     <p id="error-sesion" class="nota error" role="alert" hidden></p>
     <section id="principal" class="pagina">
-      <p id="vacio" class="nota" hidden>Inicia sesión en Claude Code o Codex para ver tu uso</p>
-      <div id="servicios"></div>
-      <div id="accesos"></div>
+      <div class="desplazable" id="lista">
+        <p id="vacio" class="nota" hidden>Inicia sesión en Claude Code o Codex para ver tu uso</p>
+        <div id="servicios"></div>
+        <div id="accesos"></div>
+      </div>
       <div class="filas">
         <div class="fila" id="fila-closego">
           <span class="fila-icono" id="icono-closego"></span>
@@ -117,9 +119,9 @@
           <button class="interruptor" id="renovar-config" role="switch" aria-checked="false" aria-label="Fresh Start"></button>
         </div>
         <p class="nota" data-t="explicacion">Envía un mensaje mínimo al empezar cada ventana para que tu cuota se reinicie antes.</p>
-        <div class="ajuste">
-          <span data-t="cuentas">Cuentas</span>
-          <div class="chips" id="cuentas"></div>
+        <div class="ajuste apilado">
+          <span id="etiqueta-cuentas" data-t="cuentas">Cuentas</span>
+          <div class="selector" id="cuentas" role="group" aria-labelledby="etiqueta-cuentas"></div>
         </div>
         <div class="ajuste">
           <span data-t="desde">Desde</span>
@@ -191,6 +193,16 @@
       <h2 data-t="funciones">Funciones</h2>
       <dl class="info-lista" id="info-funciones"></dl>
 
+      <h2 data-t="registro">Registro de errores</h2>
+      <div class="registro">
+        <p class="nota" id="registro-vacio" data-t="sinErrores">Sin errores registrados</p>
+        <ol class="registro-lista" id="registro-lista" hidden></ol>
+        <div class="chips" id="registro-acciones" hidden>
+          <button class="chip" id="borrar-registro" data-t="borrar">Borrar</button>
+          <button class="chip" id="copiar-registro" data-t="copiarInforme">Copiar informe</button>
+        </div>
+      </div>
+
       <h2 data-t="restablecer">Restablecer</h2>
       <div class="ajuste">
         <p class="nota" id="restablecer-ayuda" data-t="restablecerAyuda">Si algo deja de funcionar, vuelve a empezar desde cero.</p>
@@ -198,7 +210,7 @@
       </div>
 
       <h2 data-t="creditos">Créditos</h2>
-      <div class="ajuste">
+      <div class="ajuste envolver">
         <div class="fila-texto">
           <strong>Aleff Espinosa Cordova</strong>
           <small data-t="creador">Creador de LUSE</small>
