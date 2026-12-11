@@ -162,7 +162,7 @@ fn validar(cambios: &Value, actual: &Config) -> Result<Config, String> {
 
 fn tema_aleatorio() -> Result<String, String> {
     let mut bytes = [0u8; 10];
-    getrandom::getrandom(&mut bytes).map_err(|e| e.to_string())?;
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     Ok(format!("luse-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
