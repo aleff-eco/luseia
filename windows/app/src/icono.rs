@@ -27,7 +27,7 @@ fn tono(usado: Option<f64>) -> [u8; 3] {
 }
 
 fn dibujar_logo(svg: &[u8], color: [u8; 3]) -> Option<tiny_skia::Pixmap> {
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let lado = 16.0;
     let mut pixmap = tiny_skia::Pixmap::new(lado as u32, lado as u32)?;
     let escala = tiny_skia::Transform::from_scale(lado / tree.size().width(), lado / tree.size().height());
