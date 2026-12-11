@@ -286,6 +286,11 @@ Para compilar el instalador de Windows en local, compila antes el comando de la 
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
 
+## Novedades de la 1.3.5
+
+- **Conexiones más seguras en Windows:** las consultas de uso y los avisos usan TLS con intercambio de claves post-cuántico.
+- Dependencias de Windows al día.
+
 ## Novedades de la 1.3.4
 
 - **Muchas cuentas sin desbordarse:** con 5, 10 o más cuentas solo se desplaza la lista; la cabecera, Close & Go, Fresh Start y la barra de recursos quedan fijos, y la ventana nunca pasa del alto de la pantalla.
