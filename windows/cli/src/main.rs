@@ -29,8 +29,8 @@ fn ayuda() -> ExitCode {
     println!(
         "{}",
         tx(
-            "Uso: luse [-v] [--json] [--forzar]\n     luse login [claude|codex|<id>]\n     luse cuentas [agregar claude|codex] [nombre <id> [texto]] [login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]\n     luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] [--cuentas claude,codex]\n     luse avisos [on|off|probar] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] [--eventos estado,fresh,fallo,uso,listo,sesion]",
-            "Usage: luse [-v] [--json] [--force]\n       luse login [claude|codex|<id>]\n       luse cuentas [agregar claude|codex] [nombre <id> [text]] [login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]\n       luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]\n       luse avisos [on|off|test] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] [--eventos estado,fresh,fallo,uso,listo,sesion]",
+            "Uso: luse [-v] [--json] [--forzar]\n     luse login [claude|codex|<id>]\n     luse terminal <claude|codex|id>    luse env <id> | iex\n     luse cuentas [agregar claude|codex] [nombre <id> [texto]] [login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]\n     luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] [--cuentas claude,codex]\n     luse avisos [on|off|probar] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] [--eventos estado,fresh,fallo,uso,listo,sesion]",
+            "Usage: luse [-v] [--json] [--force]\n       luse login [claude|codex|<id>]\n       luse terminal <claude|codex|id>    luse env <id> | iex\n       luse cuentas [agregar claude|codex] [nombre <id> [text]] [login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]\n       luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]\n       luse avisos [on|off|test] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] [--eventos estado,fresh,fallo,uso,listo,sesion]",
         )
     );
     ExitCode::SUCCESS
@@ -96,6 +96,29 @@ fn resolver(clave: &str) -> Option<cuentas::Cuenta> {
         .or_else(|| lista.iter().find(|c| c.servicio.eq_ignore_ascii_case(clave) && cuentas::predeterminada(c)))
         .or_else(|| lista.iter().find(|c| c.servicio.eq_ignore_ascii_case(clave)))
         .cloned()
+}
+
+fn terminal(args: &[String], imprimir: bool) -> ExitCode {
+    let Some(cuenta) = args.first().and_then(|a| resolver(a)) else {
+        eprintln!("{}", tx("Uso: luse terminal|env <claude|codex|id de cuenta>", "Usage: luse terminal|env <claude|codex|account id>"));
+        return ExitCode::from(2);
+    };
+    let cfg = renovar::config();
+    let Some(ruta) = ping::binario(&cuenta.servicio, &cfg) else {
+        eprintln!("{} {}", cuenta.servicio, tx("no está instalado", "is not installed"));
+        return ExitCode::FAILURE;
+    };
+    if imprimir {
+        println!("{}", ping::entorno_powershell(&cuenta, &ruta));
+        return ExitCode::SUCCESS;
+    }
+    match ping::abrir_terminal(&cuenta.id, &cfg) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn login(args: &[String]) -> ExitCode {
@@ -475,6 +498,8 @@ fn main() -> ExitCode {
         Some("cuentas" | "accounts" | "servicios" | "services") => comando_cuentas(resto),
         Some("avisos" | "alerts") => comando_avisos(resto),
         Some("login" | "iniciar-sesion") => login(resto),
+        Some("terminal") => terminal(resto, false),
+        Some("env") => terminal(resto, true),
         Some(otro) if !otro.starts_with('-') => {
             eprintln!("{}: {otro}", tx("Comando desconocido", "Unknown command"));
             let _ = ayuda();

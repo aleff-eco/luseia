@@ -97,7 +97,8 @@ const TEXTOS = {
         mostrarBarra: 'Mostrar en la barra',
         ocultarBarra: 'Ocultar de la barra',
         renombrar: 'Cambiar nombre',
-        usarTerminal: 'Usar en la terminal',
+        usarEquipo: 'Usar en este equipo',
+        abrirTerminal: 'Abrir en terminal',
         reinicio: 'reinicio disponible',
         reinicios: 'reinicios disponibles',
         sinReinicios: 'Sin reinicios disponibles',
@@ -214,7 +215,8 @@ const TEXTOS = {
         mostrarBarra: 'Show in panel',
         ocultarBarra: 'Hide from panel',
         renombrar: 'Rename',
-        usarTerminal: 'Use in terminal',
+        usarEquipo: 'Use on this computer',
+        abrirTerminal: 'Open in terminal',
         reinicio: 'reset available',
         reinicios: 'resets available',
         sinReinicios: 'No resets available',
@@ -1077,6 +1079,14 @@ class UsageIndicator extends PanelMenu.Button {
         return {item, title, status, button};
     }
 
+    _abrirTerminal(id) {
+        this._luse(['--abrir-terminal', id], data => {
+            if (!data.ok)
+                Main.notify(T.cabecera, data.mensaje ?? T.cliNoInstalada);
+        });
+        this.menu.close();
+    }
+
     _login(name) {
         if (this._cuentas[name]?.cli === false) {
             Gio.AppInfo.launch_default_for_uri(INSTALAR[this._cuentas[name].servicio ?? name], null);
@@ -1237,8 +1247,11 @@ class UsageIndicator extends PanelMenu.Button {
                 menu.add_child(new St.Widget({style_class: 'luse-account-menu-separator', x_expand: true}));
                 if (!info.sesion)
                     opcion('avatar-default-symbolic', T.iniciarSesionBoton, () => this._login(id));
-                else if (!info.predeterminada)
-                    opcion('utilities-terminal-symbolic', T.usarTerminal, () => this._cuentaAccion('--usar-cuenta', id));
+                else {
+                    opcion('utilities-terminal-symbolic', T.abrirTerminal, () => this._abrirTerminal(id));
+                    if (!info.predeterminada)
+                        opcion('computer-symbolic', T.usarEquipo, () => this._cuentaAccion('--usar-cuenta', id));
+                }
                 opcion('system-log-out-symbolic', T.quitar, () => {
                     this._confirmarCuenta = id;
                     this._syncCuentas();

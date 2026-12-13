@@ -11,10 +11,11 @@ const TEXTOS = es ? {
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
     sinSesion: 'Sin sesión', cliNoInstalada: 'CLI no instalada', iniciarSesion: 'Iniciar sesión', instalar: 'Instalar',
     sinCli: (n, c) => `${n} no está instalado. Instálalo con: ${c}`, fallaSesion: e => `No se pudo abrir el inicio de sesión: ${e}`,
+    fallaTerminal: e => `No se pudo abrir la terminal: ${e}`,
     copiar: 'Copiar', copiado: 'Copiado', probar: 'Probar', anadirCuenta: 'Añadir cuenta',
     arrastrar: 'Arrastrar para ordenar', mostrarBarra: 'Mostrar en la barra', ocultarBarra: 'Ocultar de la barra', cambiarNombre: 'Cambiar nombre',
     reinicios: n => !n ? 'Sin reinicios disponibles' : `${n} ${n === 1 ? 'reinicio disponible' : 'reinicios disponibles'}`, aplicar: 'Aplicar', vence: f => `, vence el ${f}`,
-    masOpciones: 'Más opciones', usarTerminal: 'Usar en la terminal', seUsaTerminal: 'Se usa en la terminal', quitar: 'Cerrar sesión y quitar',
+    masOpciones: 'Más opciones', abrirTerminal: 'Abrir en terminal', usarEquipo: 'Usar en este equipo', seUsaEquipo: 'Se usa en este equipo', quitar: 'Cerrar sesión y quitar',
     quitarPregunta: '¿Cerrar sesión y quitar la cuenta?', quitarBoton: 'Quitar', cancelar: 'Cancelar',
     informacion: 'Información', version: v => `Versión ${v}`, activo: 'Activo', apagado: 'Apagado', activos: 'Activos', apagados: 'Apagados',
     si: 'Sí', no: 'No', noDisponible: 'No disponible', sinTapa: 'Tu equipo no tiene tapa', avisosCelular: 'Avisos al celular',
@@ -33,10 +34,11 @@ const TEXTOS = es ? {
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     sinSesion: 'Signed out', cliNoInstalada: 'CLI not installed', iniciarSesion: 'Sign in', instalar: 'Install',
     sinCli: (n, c) => `${n} is not installed. Install it with: ${c}`, fallaSesion: e => `Couldn't open sign-in: ${e}`,
+    fallaTerminal: e => `Couldn't open the terminal: ${e}`,
     copiar: 'Copy', copiado: 'Copied', probar: 'Test', anadirCuenta: 'Add account',
     arrastrar: 'Drag to reorder', mostrarBarra: 'Show in panel', ocultarBarra: 'Hide from panel', cambiarNombre: 'Rename',
     reinicios: n => !n ? 'No resets available' : `${n} ${n === 1 ? 'reset available' : 'resets available'}`, aplicar: 'Apply', vence: f => `, expires ${f}`,
-    masOpciones: 'More options', usarTerminal: 'Use in terminal', seUsaTerminal: 'Used in terminal', quitar: 'Sign out and remove',
+    masOpciones: 'More options', abrirTerminal: 'Open in terminal', usarEquipo: 'Use on this computer', seUsaEquipo: 'Used on this computer', quitar: 'Sign out and remove',
     quitarPregunta: 'Sign out and remove this account?', quitarBoton: 'Remove', cancelar: 'Cancel',
     informacion: 'About', version: v => `Version ${v}`, activo: 'On', apagado: 'Off', activos: 'On', apagados: 'Off',
     si: 'Yes', no: 'No', noDisponible: 'Not available', sinTapa: 'Your computer has no lid', avisosCelular: 'Phone alerts',
@@ -137,6 +139,7 @@ const ICONOS_CUENTA = {
     asa: '<svg viewBox="0 0 16 16"><circle cx="6" cy="4" r="1" /><circle cx="10" cy="4" r="1" /><circle cx="6" cy="8" r="1" /><circle cx="10" cy="8" r="1" /><circle cx="6" cy="12" r="1" /><circle cx="10" cy="12" r="1" /></svg>',
     mas: '<svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="8" cy="12.5" r="1" /></svg>',
     terminal: '<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="m4.5 6.5 2 1.5-2 1.5M8.5 10h3" /></svg>',
+    equipo: '<svg viewBox="0 0 16 16"><rect x="3" y="3.5" width="10" height="7" rx="1.5" /><path d="M1.5 12.5h13" /></svg>',
     sesion: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5" /><path d="M3 13.5c.8-2.3 2.7-3.5 5-3.5s4.2 1.2 5 3.5" /></svg>',
     salir: '<svg viewBox="0 0 16 16"><path d="M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3M10.5 5l3 3-3 3M13.5 8h-7" /></svg>',
 };
@@ -511,10 +514,13 @@ function pintarServiciosConfiguracion() {
             );
             if (!cuenta.sesion)
                 menu.append(opcionMenu('sesion', TEXTOS.iniciarSesion, () => iniciarSesion(nombre)));
-            else if (!cuenta.predeterminada)
-                menu.append(opcionMenu('terminal', TEXTOS.usarTerminal, () => usarCuenta(nombre)));
             else
-                menu.append(opcionMenu('terminal', TEXTOS.seUsaTerminal, () => {}, false));
+                menu.append(
+                    opcionMenu('terminal', TEXTOS.abrirTerminal, () => abrirTerminal(nombre), cuenta.cli),
+                    cuenta.predeterminada
+                        ? opcionMenu('equipo', TEXTOS.seUsaEquipo, () => {}, false)
+                        : opcionMenu('equipo', TEXTOS.usarEquipo, () => usarCuenta(nombre)),
+                );
             menu.append(opcionMenu('salir', TEXTOS.quitar, () => {
                 confirmarCuenta = nombre;
                 pintarServiciosConfiguracion();
@@ -663,6 +669,15 @@ async function eliminarCuenta(nombre) {
         await refrescar(true);
     } catch (error) {
         mostrarError(String(error));
+    }
+}
+
+async function abrirTerminal(nombre) {
+    const cuenta = estado.cuentas[nombre] || {};
+    try {
+        await invoke('abrir_terminal', {id: nombre});
+    } catch (error) {
+        mostrarError(String(error) === 'cli' ? TEXTOS.sinCli(cuenta.servicio || nombre, INSTALAR[cuenta.servicio]) : TEXTOS.fallaTerminal(error));
     }
 }
 

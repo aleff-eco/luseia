@@ -474,6 +474,11 @@ fn iniciar_sesion(id: String) -> Result<(), String> {
     luse_core::ping::iniciar_sesion(&id, &renovar::config())
 }
 
+#[tauri::command]
+fn abrir_terminal(id: String) -> Result<(), String> {
+    luse_core::ping::abrir_terminal(&id, &renovar::config())
+}
+
 fn abrir_url(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -604,6 +609,7 @@ fn main() {
             eliminar_cuenta,
             usar_cuenta,
             iniciar_sesion,
+            abrir_terminal,
             instalar,
             abrir,
             info,
