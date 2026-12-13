@@ -1460,23 +1460,69 @@ def iniciar_sesion(clave):
         return {"ok": False, "error": "cuenta", "mensaje": tx("Esa cuenta no existe", "That account does not exist")}
     if not binario(c["servicio"], config()):
         return {"ok": False, "error": "cli", "mensaje": sin_cli(c["servicio"])}
-    escritorio = os.environ.get("XDG_CURRENT_DESKTOP", "")
-    sin_terminal = {"ok": False, "error": "terminal", "mensaje": tx(
-        f"No encontré una terminal. Ejecuta: luse login {c['id']}", f"No terminal found. Run: luse login {c['id']}")}
-    for clave_escritorio, terminal in TERMINALES:
-        if clave_escritorio in escritorio and shutil.which(terminal[0]):
-            break
-    else:
-        return sin_terminal
     espera = tx("Pulsa Enter para cerrar", "Press Enter to close")
     guion = " ".join(shlex.quote(a) for a in [sys.executable, os.path.abspath(sys.argv[0]), "login", c["id"]]) \
         + f"; echo; printf '%s' {shlex.quote(espera)}; read _"
+    if lanzar_terminal(guion):
+        return {"ok": True}
+    return {"ok": False, "error": "terminal", "mensaje": tx(
+        f"No encontré una terminal. Ejecuta: luse login {c['id']}", f"No terminal found. Run: luse login {c['id']}")}
+
+
+def lanzar_terminal(guion):
+    escritorio = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    terminal = next((t for clave, t in TERMINALES if clave in escritorio and shutil.which(t[0])), None)
+    if not terminal:
+        return False
     try:
         subprocess.Popen([*terminal, "sh", "-c", guion], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
-        return sin_terminal
-    return {"ok": True}
+        return False
+    return True
+
+
+def entorno_shell(c, ruta):
+    variable = VARIABLE[c["servicio"]]
+    entorno = f"unset {variable}" if predeterminada(c) else f"export {variable}={shlex.quote(c['dir'])}"
+    return f"{entorno}; export PATH={shlex.quote(os.path.dirname(ruta))}:\"$PATH\""
+
+
+def abrir_terminal(clave):
+    c = resolver(clave)
+    if not c:
+        return {"ok": False, "error": "cuenta", "mensaje": tx("Esa cuenta no existe", "That account does not exist")}
+    ruta = binario(c["servicio"], config())
+    if not ruta:
+        return {"ok": False, "error": "cli", "mensaje": sin_cli(c["servicio"])}
+    titulo = f"{c['servicio']} · {identidad(c)['nombre']}"
+    aviso = f"{titulo} · {c['dir']} · {CLI[c['servicio']]}"
+    guion = f"{entorno_shell(c, ruta)}; printf '\\033]0;%s\\007%s\\n' {shlex.quote(titulo)} {shlex.quote(aviso)}; " \
+            'exec "${SHELL:-sh}"'
+    if lanzar_terminal(guion):
+        return {"ok": True}
+    return {"ok": False, "error": "terminal", "mensaje": tx(
+        f"No encontré una terminal. Ejecuta: eval \"$(luse env {c['id']})\"",
+        f"No terminal found. Run: eval \"$(luse env {c['id']})\"")}
+
+
+def comando_terminal(args, imprimir):
+    c = resolver(args[0]) if args else None
+    if not c:
+        print(tx("Uso: luse terminal|env <claude|codex|id de cuenta>", "Usage: luse terminal|env <claude|codex|account id>"),
+              file=sys.stderr)
+        return 2
+    ruta = binario(c["servicio"], config())
+    if not ruta:
+        print(sin_cli(c["servicio"]), file=sys.stderr)
+        return 1
+    if imprimir:
+        print(entorno_shell(c, ruta))
+        return 0
+    r = abrir_terminal(c["id"])
+    if not r["ok"]:
+        print(r["mensaje"], file=sys.stderr)
+    return 0 if r["ok"] else 1
 
 
 def escuchar_codigo(cfg, tema, fd, listo):
@@ -1743,6 +1789,8 @@ def ejecutar():
         sys.exit(comando_avisos(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] in ("login", "iniciar-sesion"):
         sys.exit(comando_login(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] in ("terminal", "env"):
+        sys.exit(comando_terminal(sys.argv[2:], sys.argv[1] == "env"))
     if "--avisos-enviar" in sys.argv:
         return publicar(json.loads(sys.argv[sys.argv.index("--avisos-enviar") + 1]), avisos_config())
     if "--avisos-revisar" in sys.argv:
@@ -1800,12 +1848,13 @@ def ejecutar():
             if isinstance(r, dict) and r.get("ok") is False:
                 registrar_error(bandera.strip("-"), r.get("mensaje"))
             return print(json.dumps(r))
-    if "--iniciar-sesion" in sys.argv:
-        i = sys.argv.index("--iniciar-sesion")
-        r = iniciar_sesion(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")
-        if not r.get("ok"):
-            registrar_error("iniciar-sesion", r.get("mensaje"))
-        return print(json.dumps(r))
+    for bandera, fn in (("--iniciar-sesion", iniciar_sesion), ("--abrir-terminal", abrir_terminal)):
+        if bandera in sys.argv:
+            i = sys.argv.index(bandera)
+            r = fn(sys.argv[i + 1] if i + 1 < len(sys.argv) else "")
+            if not r.get("ok"):
+                registrar_error(bandera.strip("-"), r.get("mensaje"))
+            return print(json.dumps(r))
     if "--restablecer" in sys.argv:
         return print(json.dumps(restablecer()))
     if "--recursos" in sys.argv:

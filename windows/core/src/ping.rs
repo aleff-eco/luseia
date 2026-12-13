@@ -78,6 +78,58 @@ pub fn iniciar_sesion(_id: &str, _cfg: &Config) -> Result<(), String> {
     Err("en Linux el inicio de sesión lo abre luse".into())
 }
 
+fn literal(texto: &str) -> String {
+    format!("'{}'", texto.replace('\'', "''"))
+}
+
+pub fn entorno_powershell(cuenta: &cuentas::Cuenta, ruta: &std::path::Path) -> String {
+    let variable = if cuenta.servicio == "Claude" { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" };
+    let entorno = if cuentas::predeterminada(cuenta) {
+        format!("Remove-Item Env:{variable} -ErrorAction SilentlyContinue")
+    } else {
+        format!("$env:{variable} = {}", literal(&cuenta.dir.to_string_lossy()))
+    };
+    let carpeta = ruta.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("{entorno}; $env:Path = {} + ';' + $env:Path", literal(&carpeta))
+}
+
+pub fn abrir_terminal(id: &str, cfg: &Config) -> Result<(), String> {
+    let cuenta = cuentas::buscar(id).ok_or("cuenta")?;
+    let ruta = binario(&cuenta.servicio, cfg).ok_or("cli")?;
+    let titulo = cuentas::titulo(id);
+    let comando = cuenta.servicio.to_ascii_lowercase();
+    let guion = format!(
+        "{}; $Host.UI.RawUI.WindowTitle = {}; Write-Host {}",
+        entorno_powershell(&cuenta, &ruta),
+        literal(&titulo),
+        literal(&format!("{titulo} · {} · {comando}", cuenta.dir.to_string_lossy()))
+    );
+    lanzar_terminal(&titulo, &guion)
+}
+
+#[cfg(windows)]
+fn lanzar_terminal(titulo: &str, guion: &str) -> Result<(), String> {
+    use base64::Engine;
+    use std::os::windows::process::CommandExt;
+    let bytes: Vec<u8> = guion.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let codificado = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let powershell = ["powershell", "-NoLogo", "-NoExit", "-EncodedCommand", &codificado];
+    if Command::new("wt.exe").args(["-w", "0", "new-tab", "--title", titulo, "--suppressApplicationTitle"]).args(powershell).spawn().is_ok() {
+        return Ok(());
+    }
+    Command::new("cmd")
+        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -EncodedCommand {codificado}"))
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn lanzar_terminal(_titulo: &str, _guion: &str) -> Result<(), String> {
+    Err("en Linux la terminal la abre luse".into())
+}
+
 pub const INSTALAR: [(&str, &str); 2] = [
     ("Claude", "https://docs.anthropic.com/en/docs/claude-code/setup"),
     ("Codex", "https://github.com/openai/codex"),
@@ -283,4 +335,26 @@ pub fn ping(id: &str, cfg: &Config) -> Resultado {
         res.error = Some(err.trim().lines().last().unwrap_or("error").chars().take(200).collect());
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entorno_powershell_por_cuenta() {
+        let cuenta = cuentas::Cuenta {
+            id: "Claude-3".into(),
+            servicio: "Claude".into(),
+            dir: PathBuf::from("/tmp/o'brien/.claude-3"),
+            activa: true,
+            alias: None,
+            barra: true,
+            creada: true,
+        };
+        let linea = entorno_powershell(&cuenta, std::path::Path::new("/opt/bin/claude"));
+        assert_eq!(linea, "$env:CLAUDE_CONFIG_DIR = '/tmp/o''brien/.claude-3'; $env:Path = '/opt/bin' + ';' + $env:Path");
+        let predeterminada = cuentas::Cuenta { dir: cuentas::dir_predeterminada("Codex"), servicio: "Codex".into(), ..cuenta };
+        assert!(entorno_powershell(&predeterminada, std::path::Path::new("/opt/bin/codex")).starts_with("Remove-Item Env:CODEX_HOME"));
+    }
 }

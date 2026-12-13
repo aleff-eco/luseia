@@ -190,7 +190,9 @@ En la misma pestaña eliges los umbrales de uso y de qué eventos quieres entera
 Puedes usar LUSE con una sola cuenta o con varias: por ejemplo, tres de Claude y ninguna de Codex. Cada cuenta vive en su propia carpeta (`~/.claude-2`, `~/.codex-2`…), como ya lo admiten las CLI oficiales con `CLAUDE_CONFIG_DIR` y `CODEX_HOME`.
 
 - **Iniciales automáticas**: salen del nombre de la cuenta (Aleff Espinosa → AE) o del correo, y aparecen junto al icono cuando tienes más de una del mismo servicio.
-- **Menú ⋮**: cada cuenta tiene su menú con Cambiar nombre, Ocultar de la barra, Usar en la terminal y Cerrar sesión y quitar.
+- **Menú ⋮**: cada cuenta tiene su menú con Cambiar nombre, Ocultar de la barra, Abrir en terminal, Usar en este equipo y Cerrar sesión y quitar.
+- **Abrir en terminal**: abre una terminal nueva con esa cuenta y solo su configuración (`settings.json`, `CLAUDE.md` y skills de su carpeta). Puedes tener varias abiertas a la vez, cada una con una cuenta distinta, incluso en el mismo proyecto.
+- **Usar en este equipo**: la vuelve la cuenta predeterminada, la que usan las terminales normales y los editores.
 - **Cambiar nombre**: pones el nombre con que se muestra la cuenta («Aleff trabajo» → AT). Útil si tus cuentas se llaman igual. Déjalo vacío para volver al automático.
 - **Ordenar**: arrastra la manija ⠿ (o usa ↑ ↓ con ella enfocada) para elegir el orden de las cuentas en la barra, el dashboard y Fresh Start.
 - **Mostrar u ocultar en la barra**: quitas una cuenta de la barra sin dejar de consultarla; sigue en el dashboard, en Fresh Start y en los avisos. Si ocultas todas, la barra muestra solo el logo de LUSE.
@@ -247,8 +249,10 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `luse fresh-start on\|off [--desde 6] [--hasta 18\|todo] [--dias L-V] [--cuentas claude,codex]` | Configura el Fresh Start; los días van como `L M X J V S D`, rangos (`L-V`), listas (`L,X,V`) o `todos` |
 | `luse --renovar-estado` · `--renovar-config '<json>'` | Lo mismo en JSON, para paneles y scripts |
 | `luse login [claude\|codex\|<cuenta>]` | Inicia sesión desde la terminal con QR, también por SSH y sin navegador |
+| `luse terminal <cuenta>` | Abre una terminal nueva con esa cuenta |
+| `luse env <cuenta>` | Variables para usar la cuenta en la terminal actual: `eval "$(luse env Claude-2)"` (en Windows, `luse env Claude-2 \| iex`) |
 | `luse cuentas` | Lista tus cuentas con sus iniciales y plan |
-| `luse cuentas agregar\|usar\|eliminar\|on\|off …` | Añade una cuenta, la hace la de la terminal, cierra su sesión o la activa y desactiva |
+| `luse cuentas agregar\|usar\|eliminar\|on\|off …` | Añade una cuenta, la hace la predeterminada del equipo, cierra su sesión o la activa y desactiva |
 | `luse cuentas nombre\|mostrar\|ocultar\|subir\|bajar <id> …` | Cambia el nombre que se muestra, la muestra u oculta en la barra o la reordena |
 | `luse avisos [on\|off\|probar] [--umbrales 80,95,100] [--eventos …] [--servidor URL] [--token X]` | Avisos al celular con ntfy: estado, tema y configuración |
 | `luse --recursos` | Consumo de LUSE en la última hora |
@@ -285,6 +289,12 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI.
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+
+## Novedades de la 1.3.6
+
+- **Abrir en terminal:** cada cuenta abre su propia terminal con su configuración, así puedes trabajar con varias cuentas a la vez. En Windows usa Windows Terminal si está instalado y pone el nombre de la cuenta en la pestaña.
+- **Usar en este equipo** reemplaza a «Usar en la terminal» y sigue cambiando la cuenta predeterminada.
+- Comandos `luse terminal <cuenta>` y `luse env <cuenta>`.
 
 ## Novedades de la 1.3.5
 

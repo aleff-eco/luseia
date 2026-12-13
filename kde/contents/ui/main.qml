@@ -177,6 +177,11 @@ PlasmoidItem {
                     if (!r.ok) limpiarError.restart()
                 } catch (e) {}
                 revisarCuentas.restart()
+            } else if (source.indexOf("--abrir-terminal") >= 0) {
+                try {
+                    const r = JSON.parse(data["stdout"])
+                    if (!r.ok) { root.errorSesion = r.mensaje || ""; limpiarError.restart() }
+                } catch (e) {}
             } else if (source.indexOf("--restablecer") >= 0) {
                 try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
                 root.actualizar(true)
@@ -1265,10 +1270,17 @@ PlasmoidItem {
                                                 onTriggered: root.ai("--iniciar-sesion " + filaCuenta.modelData)
                                             }
                                             PlasmaComponents.MenuItem {
+                                                visible: filaCuenta.c.sesion === true
+                                                height: visible ? implicitHeight : 0
+                                                text: root.t("Abrir en terminal", "Open in terminal")
+                                                icon.name: "utilities-terminal"
+                                                onTriggered: root.ai("--abrir-terminal " + filaCuenta.modelData)
+                                            }
+                                            PlasmaComponents.MenuItem {
                                                 visible: filaCuenta.usable
                                                 height: visible ? implicitHeight : 0
-                                                text: root.t("Usar en la terminal", "Use in terminal")
-                                                icon.name: "utilities-terminal"
+                                                text: root.t("Usar en este equipo", "Use on this computer")
+                                                icon.name: "computer"
                                                 onTriggered: root.ai("--usar-cuenta " + filaCuenta.modelData)
                                             }
                                             PlasmaComponents.MenuItem {
