@@ -115,8 +115,9 @@ pub fn cerrar_sesion(cuenta: &cuentas::Cuenta, cfg: &Config) {
     let Some(ruta) = binario(&cuenta.servicio, cfg) else { return };
     #[cfg(windows)]
     let mut cmd = {
+        use std::os::windows::process::CommandExt;
         let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(&ruta);
+        cmd.arg("/C").arg(&ruta).creation_flags(0x0800_0000);
         cmd
     };
     #[cfg(not(windows))]
