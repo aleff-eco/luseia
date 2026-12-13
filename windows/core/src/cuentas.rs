@@ -165,22 +165,39 @@ pub fn predeterminada(cuenta: &Cuenta) -> bool {
     cuenta.dir == dir_predeterminada(&cuenta.servicio)
 }
 
+pub fn variable_necesaria(cuenta: &Cuenta) -> bool {
+    cuenta.dir != rutas::home().join(if cuenta.servicio == "Claude" { ".claude" } else { ".codex" })
+}
+
 fn identidad_claude(cuenta: &Cuenta) -> Identidad {
-    let ruta = if cuenta.dir == rutas::home().join(".claude") {
-        rutas::home().join(".claude.json")
-    } else {
-        cuenta.dir.join(".claude.json")
-    };
-    let Some(v) = rutas::leer(&ruta) else { return Identidad::default() };
-    let oauth = &v["oauthAccount"];
-    let nombre = ["displayName", "fullName", "emailAddress"]
-        .into_iter()
-        .find_map(|clave| oauth.get(clave).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+    let sesion = rutas::leer(&credenciales(cuenta)).map(|v| v["claudeAiOauth"].clone()).unwrap_or_default();
+    let cuenta_sesion = sesion.get("accountUuid").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let mut archivos = vec![cuenta.dir.join(".claude.json")];
+    if !variable_necesaria(cuenta) {
+        archivos.insert(0, rutas::home().join(".claude.json"));
+    }
+    let oauth = archivos
+        .iter()
+        .filter_map(|archivo| rutas::leer(archivo).map(|v| v["oauthAccount"].clone()))
+        .find(|oauth| oauth.is_object() && cuenta_sesion.is_none_or(|uuid| oauth.get("accountUuid").and_then(Value::as_str) == Some(uuid)))
         .unwrap_or_default();
-    let correo = oauth.get("emailAddress").and_then(Value::as_str) == Some(nombre.as_str())
-        && !["displayName", "fullName"].into_iter().any(|clave| oauth.get(clave).and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
-    let plan = plan_claude(oauth.get("organizationRateLimitTier").and_then(Value::as_str).unwrap_or_default());
-    Identidad { nombre, plan, correo }
+    let nombre = oauth.get("emailAddress").and_then(Value::as_str).unwrap_or_default().to_string();
+    let plan = sesion
+        .get("subscriptionType")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(mayuscula_inicial)
+        .or_else(|| {
+            plan_claude(
+                sesion.get("rateLimitTier").or_else(|| oauth.get("organizationRateLimitTier")).and_then(Value::as_str).unwrap_or_default(),
+            )
+        });
+    Identidad { correo: !nombre.is_empty(), nombre, plan }
+}
+
+fn mayuscula_inicial(texto: &str) -> String {
+    let mut letras = texto.chars();
+    letras.next().map(|primera| primera.to_uppercase().chain(letras).collect()).unwrap_or_default()
 }
 
 fn plan_claude(nivel: &str) -> Option<String> {
@@ -205,14 +222,14 @@ fn identidad_codex(cuenta: &Cuenta) -> Identidad {
     let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { return Identidad::default() };
     let nombre_real = v.get("name").and_then(Value::as_str).filter(|s| !s.is_empty());
     let correo = v.get("email").and_then(Value::as_str).filter(|s| !s.is_empty());
-    let nombre = nombre_real.or(correo).unwrap_or_default().to_string();
+    let nombre = correo.or(nombre_real).unwrap_or_default().to_string();
     let plan = v
         .get("https://api.openai.com/auth")
         .and_then(|v| v.get("chatgpt_plan_type"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    Identidad { nombre, plan, correo: nombre_real.is_none() && correo.is_some() }
+    Identidad { nombre, plan, correo: correo.is_some() }
 }
 
 fn numero(cuenta: &Cuenta) -> u32 {
@@ -497,6 +514,24 @@ fn ruta_identidad_claude(cuenta: &Cuenta) -> PathBuf {
     if cuenta.dir == rutas::home().join(".claude") { rutas::home().join(".claude.json") } else { cuenta.dir.join(".claude.json") }
 }
 
+fn alinear_identidad(cuenta: &Cuenta) {
+    if cuenta.servicio != "Claude" || variable_necesaria(cuenta) {
+        return;
+    }
+    let Some(uuid) = rutas::leer(&credenciales(cuenta)).and_then(|v| v["claudeAiOauth"]["accountUuid"].as_str().map(str::to_string)) else {
+        return;
+    };
+    let de = |archivo: &Path| rutas::leer(archivo).map(|v| v["oauthAccount"].clone()).filter(|o| o["accountUuid"].as_str() == Some(uuid.as_str()));
+    let global = rutas::home().join(".claude.json");
+    if de(&global).is_some() {
+        return;
+    }
+    let Some(oauth) = de(&cuenta.dir.join(".claude.json")) else { return };
+    let mut v = rutas::leer(&global).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    v["oauthAccount"] = oauth;
+    let _ = rutas::guardar(&global, &v);
+}
+
 fn intercambiar_oauth(a: &Path, b: &Path) -> std::io::Result<()> {
     let mut va = rutas::leer(a).unwrap_or_else(|| json!({}));
     let mut vb = rutas::leer(b).unwrap_or_else(|| json!({}));
@@ -610,6 +645,7 @@ pub fn usar(id: &str) -> Result<Value, String> {
     }
     if let Some(posicion_predeterminada) = posicion_predeterminada {
         let predeterminada = cuentas[posicion_predeterminada].clone();
+        alinear_identidad(&predeterminada);
         intercambiar_archivos(&credenciales(&predeterminada), &credenciales(&cuenta)).map_err(|e| e.to_string())?;
         if cuenta.servicio == "Claude" {
             intercambiar_oauth(&ruta_identidad_claude(&predeterminada), &ruta_identidad_claude(&cuenta)).map_err(|e| e.to_string())?;
@@ -700,6 +736,20 @@ mod tests {
             Identidad { nombre: "Ana Estevez".into(), ..Default::default() },
         ];
         assert_eq!(iniciales_unicas(&cuentas, &identidades), vec!["AE", "AE2"]);
+    }
+
+    #[test]
+    fn identidad_usa_el_correo_de_la_sesion_guardada() {
+        let dir = temporal("identidad");
+        let cuenta = candidata("Claude", dir.join(".claude-2"), Some(2));
+        escribir(&cuenta.dir.join(".credentials.json"), &json!({"claudeAiOauth": {"accessToken": "a", "accountUuid": "uno", "subscriptionType": "team"}}));
+        escribir(&cuenta.dir.join(".claude.json"), &json!({"oauthAccount": {"accountUuid": "uno", "emailAddress": "ana@example.com", "displayName": "Ana"}}));
+        let identidad = identidad_claude(&cuenta);
+        assert_eq!((identidad.nombre.as_str(), identidad.plan.as_deref(), identidad.correo), ("ana@example.com", Some("Team"), true));
+        assert_eq!(iniciales(&identidad, 2), "AN");
+        escribir(&cuenta.dir.join(".claude.json"), &json!({"oauthAccount": {"accountUuid": "otra", "emailAddress": "otra@example.com"}}));
+        assert_eq!(identidad_claude(&cuenta).nombre, "");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

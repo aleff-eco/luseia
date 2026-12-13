@@ -67,22 +67,58 @@ class Cuentas(unittest.TestCase):
             setattr(ai, k, v)
         shutil.rmtree(self.tmp)
 
-    def claude(self, carpeta, nombre, global_=False):
+    def claude(self, carpeta, correo, global_=False, uuid=None):
         os.makedirs(os.path.join(self.tmp, carpeta), exist_ok=True)
-        ai.guardar(os.path.join(self.tmp, carpeta, ".credentials.json"), {"claudeAiOauth": {"accessToken": carpeta}})
+        sesion = {"accessToken": carpeta, **({"accountUuid": uuid} if uuid else {})}
+        ai.guardar(os.path.join(self.tmp, carpeta, ".credentials.json"), {"claudeAiOauth": sesion})
         identidad = os.path.join(self.tmp, ".claude.json") if global_ else os.path.join(self.tmp, carpeta, ".claude.json")
-        ai.guardar(identidad, {"oauthAccount": {"displayName": nombre}})
+        ai.guardar(identidad, {"oauthAccount": {"displayName": "Nombre", "emailAddress": correo, "accountUuid": uuid}})
 
     def test_tres_cuentas_de_claude(self):
-        self.claude(".claude", "Aleff Espinosa", global_=True)
-        self.claude(".claude-2", "Ana Estrada")
-        self.claude(".claude-trabajo", "Mario Ruiz")
+        self.claude(".claude", "ae@ejemplo.com", global_=True)
+        self.claude(".claude-2", "ae@otro.com")
+        self.claude(".claude-trabajo", "mr@ejemplo.com")
         info = ai.cuentas_info()
         self.assertEqual(list(info), ["Claude", "Claude-2", "Claude-trabajo"])
         self.assertEqual([c["iniciales"] for c in info.values()], ["AE", "AE2", "MR"])
         self.assertTrue(all(c["multiple"] for c in info.values()))
         self.assertEqual(info["Claude-2"]["etiqueta"], "Claude · AE2")
         self.assertEqual(set(ai.config()["cuentas"]), set(info))
+
+    def test_identidad_de_la_sesion_guardada(self):
+        self.claude(".claude", "otra@ejemplo.com", global_=True, uuid="vieja")
+        ai.guardar(os.path.join(self.tmp, ".claude", ".credentials.json"),
+                   {"claudeAiOauth": {"accessToken": "t", "accountUuid": "nueva", "subscriptionType": "team"}})
+        info = ai.cuentas_info()["Claude"]
+        self.assertEqual((info["nombre"], info["iniciales"], info["plan"]), ("Claude", "1", "Team"))
+        ai.guardar(os.path.join(self.tmp, ".claude", ".claude.json"),
+                   {"oauthAccount": {"emailAddress": "real@ejemplo.com", "accountUuid": "nueva"}})
+        self.assertEqual(ai.cuentas_info()["Claude"]["nombre"], "real@ejemplo.com")
+
+    def test_variable_de_la_cuenta(self):
+        predeterminada = {"id": "Claude", "servicio": "Claude", "dir": os.path.join(self.tmp, ".claude")}
+        otra = {"id": "Claude", "servicio": "Claude", "dir": os.path.join(self.tmp, "datos", "claude")}
+        self.assertTrue(ai.entorno_shell(predeterminada, "/opt/bin/claude").startswith("unset CLAUDE_CONFIG_DIR;"))
+        self.assertNotIn("CLAUDE_CONFIG_DIR", ai.entorno_cuenta(predeterminada))
+        self.assertTrue(ai.entorno_shell(otra, "/opt/bin/claude").startswith(f"export CLAUDE_CONFIG_DIR={otra['dir']};"))
+        self.assertEqual(ai.entorno_cuenta(otra)["CLAUDE_CONFIG_DIR"], otra["dir"])
+
+    def test_cli_desde_la_terminal(self):
+        cli = os.path.join(self.tmp, "codex")
+        shell = os.path.join(self.tmp, "shell")
+        for ruta, texto in ((cli, "#!/bin/sh\n"), (shell, f"#!/bin/sh\necho aviso\necho {cli}\n")):
+            with open(ruta, "w") as f:
+                f.write(texto)
+            os.chmod(ruta, 0o755)
+        anterior = os.environ.get("SHELL")
+        os.environ["SHELL"] = shell
+        try:
+            ai.ruta_de_la_terminal.cache_clear()
+            self.assertEqual(ai.ruta_de_la_terminal("Codex"), cli)
+        finally:
+            os.environ["SHELL"] = anterior or ""
+            ai.ruta_de_la_terminal.cache_clear()
+        self.assertEqual(ai.leer(ai.RENOVAR, "rutas", "Codex"), cli)
 
     def test_migra_servicios(self):
         self.claude(".claude", "Aleff", global_=True)
@@ -103,8 +139,8 @@ class Cuentas(unittest.TestCase):
         self.assertEqual(ai.lista_cuentas(), [])
 
     def test_usar_intercambia(self):
-        self.claude(".claude", "Aleff Espinosa", global_=True)
-        self.claude(".claude-2", "Mario Ruiz")
+        self.claude(".claude", "ae@ejemplo.com", global_=True)
+        self.claude(".claude-2", "mr@ejemplo.com")
         self.assertTrue(ai.usar_cuenta("Claude-2")["ok"])
         info = ai.cuentas_info()
         self.assertEqual((info["Claude"]["iniciales"], info["Claude-2"]["iniciales"]), ("MR", "AE"))
@@ -112,18 +148,18 @@ class Cuentas(unittest.TestCase):
                          ".claude-2")
 
     def test_alias_orden_y_barra(self):
-        self.claude(".claude", "Aleff", global_=True)
-        self.claude(".claude-2", "Aleff")
+        self.claude(".claude", "aleff@ejemplo.com", global_=True)
+        self.claude(".claude-2", "aleff@ejemplo.com")
         info = ai.editar_cuentas({"Claude-2": {"alias": "  Aleff   trabajo ", "barra": False}, "Otro": {"alias": "x"}})
         self.assertEqual((info["Claude-2"]["nombre"], info["Claude-2"]["iniciales"], info["Claude-2"]["original"]),
-                         ("Aleff trabajo", "AT", "Aleff"))
+                         ("Aleff trabajo", "AT", "aleff@ejemplo.com"))
         self.assertFalse(info["Claude-2"]["barra"])
         self.assertEqual(list(ai.ordenar_cuentas(["Claude-2", "x"])), ["Claude-2", "Claude"])
         self.assertTrue(ai.usar_cuenta("Claude-2")["ok"])
         info = ai.cuentas_info()
         self.assertEqual((info["Claude"]["alias"], info["Claude"]["barra"], info["Claude-2"]["alias"]),
                          ("Aleff trabajo", False, None))
-        self.assertEqual(ai.editar_cuentas({"Claude": {"alias": " "}})["Claude"]["nombre"], "Aleff")
+        self.assertEqual(ai.editar_cuentas({"Claude": {"alias": " "}})["Claude"]["nombre"], "aleff@ejemplo.com")
 
     def test_qr(self):
         m = ai.qr("https://ejemplo.com/" + "x" * 300)
