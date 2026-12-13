@@ -103,6 +103,23 @@ class Cuentas(unittest.TestCase):
         self.assertTrue(ai.entorno_shell(otra, "/opt/bin/claude").startswith(f"export CLAUDE_CONFIG_DIR={otra['dir']};"))
         self.assertEqual(ai.entorno_cuenta(otra)["CLAUDE_CONFIG_DIR"], otra["dir"])
 
+    def test_cli_desde_la_terminal(self):
+        cli = os.path.join(self.tmp, "codex")
+        shell = os.path.join(self.tmp, "shell")
+        for ruta, texto in ((cli, "#!/bin/sh\n"), (shell, f"#!/bin/sh\necho aviso\necho {cli}\n")):
+            with open(ruta, "w") as f:
+                f.write(texto)
+            os.chmod(ruta, 0o755)
+        anterior = os.environ.get("SHELL")
+        os.environ["SHELL"] = shell
+        try:
+            ai.ruta_de_la_terminal.cache_clear()
+            self.assertEqual(ai.ruta_de_la_terminal("Codex"), cli)
+        finally:
+            os.environ["SHELL"] = anterior or ""
+            ai.ruta_de_la_terminal.cache_clear()
+        self.assertEqual(ai.leer(ai.RENOVAR, "rutas", "Codex"), cli)
+
     def test_migra_servicios(self):
         self.claude(".claude", "Aleff", global_=True)
         ai.guardar(ai.SERVICIOS, {"Claude": False})

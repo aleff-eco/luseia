@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import base64, fcntl, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, textwrap, threading, time, traceback, urllib.error, urllib.request
+import base64, fcntl, functools, http.client, json, os, re, resource, secrets, shlex, shutil, socket, subprocess, sys, textwrap, threading, time, traceback, urllib.error, urllib.request
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -605,7 +605,23 @@ def binario(nombre, cfg):
     ruta = (cfg.get("rutas") or {}).get(nombre)
     if ruta and os.access(ruta, os.X_OK):
         return ruta
-    return shutil.which(CLI[nombre], path=os.pathsep.join([os.environ.get("PATH", "")] + RUTAS_EXTRA))
+    return shutil.which(CLI[nombre], path=os.pathsep.join([os.environ.get("PATH", "")] + RUTAS_EXTRA)) or \
+        ruta_de_la_terminal(nombre)
+
+
+@functools.lru_cache(maxsize=None)
+def ruta_de_la_terminal(nombre):
+    try:
+        r = subprocess.run([os.environ.get("SHELL") or "/bin/sh", "-lic", 'command -v "$0"', CLI[nombre]],
+                           capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ruta = next((l.strip() for l in reversed(r.stdout.splitlines())
+                 if os.path.isabs(l.strip()) and os.access(l.strip(), os.X_OK)), None)
+    if ruta:
+        datos = leer(RENOVAR) or {}
+        guardar(RENOVAR, {**datos, "rutas": {**(datos.get("rutas") or {}), nombre: ruta}})
+    return ruta
 
 
 def eventos(salida):
