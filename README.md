@@ -223,7 +223,7 @@ En Linux el widget vive dentro del proceso del panel y no se puede medir aparte.
 
 ## Restablecer
 
-Si algo deja de funcionar, abre la información (ⓘ) y pulsa **Restablecer** (pide confirmación). Apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
+Si algo deja de funcionar, abre la información (ⓘ) y pulsa **Restablecer** (pide confirmación). Cierra todas las sesiones de Claude y Codex del equipo (también las carpetas `.claude-N` y `.codex-N` que no estén en la lista), apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
 
 ## Terminal
 
@@ -288,7 +288,11 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 
 ## Novedades de la 1.3.5
 
+- **Actualización automática en Windows:** LUSE busca versiones nuevas cada 6 horas; cuando hay una, aparece un punto azul en Información y se instala con un clic. A partir de esta versión ya no hace falta descargar el instalador a mano.
 - **Conexiones más seguras en Windows:** las consultas de uso y los avisos usan TLS con intercambio de claves post-cuántico.
+- **Restablecer cierra todas las sesiones:** cierra la sesión de cada cuenta de Claude y Codex del equipo, también las carpetas `.claude-N` y `.codex-N` que no estaban en la lista, para que ninguna cuenta reaparezca después.
+- **Eliminar una cuenta borra sus credenciales** aunque falle el cierre de sesión de la CLI.
+- El plan de Claude en Windows se muestra como Max o Pro en lugar del nombre interno del nivel.
 - Dependencias de Windows al día.
 
 ## Novedades de la 1.3.4

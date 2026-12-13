@@ -5,7 +5,7 @@ const es = (navigator.language || '').startsWith('es');
 const TEXTOS = es ? {
     cabecera: 'LUSE', configuracion: 'Configuración', sesion: 'Sesión', semana: 'Semana',
     restablecer: 'Restablecer', confirmar: 'Confirmar', restablecerAyuda: 'Si algo deja de funcionar, vuelve a empezar desde cero.',
-    restablecerAviso: 'Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.',
+    restablecerAviso: 'Se cierran todas las sesiones de Claude y Codex de este equipo, se apagan Close & Go y el Fresh Start y todo vuelve a los valores de fábrica.',
     ahora: 'Ahora', hace: m => `Hace ${m} min`, sinConexion: 'Sin conexión', sinDatos: 'Sin datos', sesionVencida: 'Sesión vencida',
     resumen: 'Arranca tu cuota antes de trabajar', proximo: c => `Próximo: ${c}`, sinPendientes: 'Sin inicios pendientes',
     todoElDia: 'Todo el día', ventanas: 'Ventanas', hoy: 'hoy', manana: 'mañana', letras: ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
@@ -22,11 +22,12 @@ const TEXTOS = es ? {
     escribeLuse: 'Escribe luse en la terminal', reinstalar: 'Reinstala LUSE para agregarlo', cuentasActivas: 'Cuentas activas',
     deTotal: (a, t) => `${a} de ${t}`, notaNtfy: 'Instala ntfy para recibir avisos en tu celular.',
     copiarInforme: 'Copiar informe', informacionErrores: 'Información: hay errores nuevos',
+    actualizarA: v => `Actualizar a ${v}`, actualizando: 'Actualizando…', informacionVersion: 'Información: hay una versión nueva',
     notaQr: 'Escanéalo para ver el tema en el celular. Luego, en la app ntfy, toca + y suscríbete a ese tema.',
 } : {
     cabecera: 'LUSE', configuracion: 'Settings', sesion: 'Session', semana: 'Week',
     restablecer: 'Reset', confirmar: 'Confirm', restablecerAyuda: 'If something stops working, start over from scratch.',
-    restablecerAviso: 'Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.',
+    restablecerAviso: 'Every Claude and Codex session on this computer is signed out, Close & Go and Fresh Start turn off and everything returns to defaults.',
     ahora: 'Now', hace: m => `${m} min ago`, sinConexion: 'Offline', sinDatos: 'No data', sesionVencida: 'Session expired',
     resumen: 'Start your quota before work', proximo: c => `Next: ${c}`, sinPendientes: 'Nothing scheduled',
     todoElDia: 'All day', ventanas: 'Windows', hoy: 'today', manana: 'tomorrow', letras: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
@@ -43,6 +44,7 @@ const TEXTOS = es ? {
     escribeLuse: 'Type luse in the terminal', reinstalar: 'Reinstall LUSE to add it', cuentasActivas: 'Active accounts',
     deTotal: (a, t) => `${a} of ${t}`, notaNtfy: 'Install ntfy to receive alerts on your phone.',
     copiarInforme: 'Copy report', informacionErrores: 'Information: new errors',
+    actualizarA: v => `Update to ${v}`, actualizando: 'Updating…', informacionVersion: 'Information: a new version is available',
     notaQr: 'Scan to view the topic on your phone. Then, in ntfy, tap + and subscribe to that topic.',
 };
 const ETIQUETAS_EN = {
@@ -771,6 +773,7 @@ function pintarInfo() {
     const r = estado.renovar;
     const cuentas = Object.values(estado.cuentas);
     $('info-version').textContent = info.version ? TEXTOS.version(info.version) : '';
+    pintarVersionNueva();
     $('fila-closego').hidden = info.closeGo === false;
     const filas = [
         ['Close & Go', info.closeGo === false ? TEXTOS.sinTapa : '', info.closeGo === false ? TEXTOS.noDisponible : estado.closeGo ? TEXTOS.activo : TEXTOS.apagado, estado.closeGo],
@@ -788,6 +791,30 @@ function pintarInfo() {
     }));
 }
 
+function pintarVersionNueva() {
+    const nueva = estado.info.nueva;
+    const boton = $('instalar-version');
+    boton.hidden = !nueva;
+    if (!boton.disabled)
+        boton.textContent = nueva ? TEXTOS.actualizarA(nueva) : '';
+    $('boton-info').classList.toggle('con-version', !!nueva);
+    if (nueva && !$('boton-info').classList.contains('con-errores'))
+        $('boton-info').setAttribute('aria-label', TEXTOS.informacionVersion);
+}
+
+async function instalarVersion() {
+    const boton = $('instalar-version');
+    boton.disabled = true;
+    boton.textContent = TEXTOS.actualizando;
+    try {
+        await invoke('instalar_version');
+    } catch {
+        boton.disabled = false;
+        pintarVersionNueva();
+        cargarErrores();
+    }
+}
+
 const fechaCorta = ts => new Date(ts * 1000).toLocaleString(navigator.language, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false});
 
 async function cargarErrores() {
@@ -797,7 +824,7 @@ async function cargarErrores() {
         localStorage.setItem('luse-errores-vistos', String(ultimo));
     const nuevos = ultimo > Number(localStorage.getItem('luse-errores-vistos') || 0);
     $('boton-info').classList.toggle('con-errores', nuevos);
-    $('boton-info').setAttribute('aria-label', nuevos ? TEXTOS.informacionErrores : TEXTOS.informacion);
+    $('boton-info').setAttribute('aria-label', nuevos ? TEXTOS.informacionErrores : estado.info.nueva ? TEXTOS.informacionVersion : TEXTOS.informacion);
     pintarErrores();
 }
 
@@ -891,6 +918,7 @@ async function iniciar() {
     $('volver').onclick = () => mostrarPagina('principal');
     $('engranaje').onclick = () => mostrarPagina('ajustes');
     $('boton-info').onclick = () => mostrarPagina('info');
+    $('instalar-version').onclick = instalarVersion;
     for (const boton of document.querySelectorAll('[data-enlace]'))
         boton.onclick = () => invoke('abrir', {destino: boton.dataset.enlace});
     document.addEventListener('pointerdown', e => {
@@ -1002,6 +1030,10 @@ async function iniciar() {
         $('icono-closego').classList.toggle('activo', estado.closeGo);
     });
     await listen('mostrar', alMostrar);
+    await listen('version_nueva', e => {
+        estado.info = {...estado.info, nueva: e.payload};
+        pintarVersionNueva();
+    });
 
     estado.info = await invoke('info');
     pintarInfo();

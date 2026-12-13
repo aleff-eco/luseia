@@ -47,8 +47,30 @@ jobs:
           Copy-Item target/${{ matrix.target }}/release/luse-cli.exe app/binaries/luse-cli-${{ matrix.target }}.exe
       - name: Compilar instalador
         working-directory: windows/app
-        run: npx --yes @tauri-apps/cli@2.13.0 build --target ${{ matrix.target }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx --yes @tauri-apps/cli@2.13.0 build --target ${{ matrix.target }} --config tauri.release.conf.json
       - name: Subir instalador
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" (Get-ChildItem windows/target/${{ matrix.target }}/release/bundle/nsis/*.exe).FullName --clobber --repo $env:GITHUB_REPOSITORY
+        run: gh release upload "${{ github.ref_name }}" (Get-ChildItem windows/target/${{ matrix.target }}/release/bundle/nsis/* -Include *.exe,*.sig).FullName --clobber --repo $env:GITHUB_REPOSITORY
+
+  actualizador:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.sig' -D firmas
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          plataforma() {
+            f=$(ls firmas/*_"$1"-setup.exe.sig)
+            jq -n --arg s "$(cat "$f")" --arg u "$base/$(basename "$f" .sig)" '{signature: $s, url: $u}'
+          }
+          jq -n --arg v "${TAG#v}" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson x "$(plataforma x64)" --argjson a "$(plataforma arm64)" \
+            '{version: $v, pub_date: $d, platforms: {"windows-x86_64": $x, "windows-aarch64": $a}}' > latest.json
+          gh release upload "$TAG" latest.json --clobber -R "$GITHUB_REPOSITORY"

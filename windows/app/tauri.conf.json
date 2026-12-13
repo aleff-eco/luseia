@@ -52,5 +52,16 @@
       "binaries/luse-cli"
     ],
     "licenseFile": "../../LICENSE"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJBMjAxMjlCQTI4RTBDNjUKUldSbERJNmlteElnS3YvekpoUHFmOU9YdVhnaFdJY3BJekNzUUsyV0FGdXc5amxiZUtoQktYWlQK",
+      "endpoints": [
+        "https://github.com/aleff-eco/luseia/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
