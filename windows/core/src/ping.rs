@@ -50,11 +50,15 @@ const CODEX_SIN: [&str; 21] = [
     "mentions_v2", "sleep_tool", "collaboration_modes", "guardian_approval", "remote_plugin", "realtime_conversation",
 ];
 
+fn variable(cuenta: &cuentas::Cuenta) -> &'static str {
+    if cuenta.servicio == "Claude" { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" }
+}
+
 fn entorno_cuenta(cmd: &mut Command, cuenta: &cuentas::Cuenta) {
-    if cuenta.servicio == "Claude" {
-        cmd.env("CLAUDE_CONFIG_DIR", &cuenta.dir);
+    if cuentas::variable_necesaria(cuenta) {
+        cmd.env(variable(cuenta), &cuenta.dir);
     } else {
-        cmd.env("CODEX_HOME", &cuenta.dir);
+        cmd.env_remove(variable(cuenta));
     }
 }
 
@@ -83,11 +87,11 @@ fn literal(texto: &str) -> String {
 }
 
 pub fn entorno_powershell(cuenta: &cuentas::Cuenta, ruta: &std::path::Path) -> String {
-    let variable = if cuenta.servicio == "Claude" { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" };
-    let entorno = if cuentas::predeterminada(cuenta) {
-        format!("Remove-Item Env:{variable} -ErrorAction SilentlyContinue")
-    } else {
+    let variable = variable(cuenta);
+    let entorno = if cuentas::variable_necesaria(cuenta) {
         format!("$env:{variable} = {}", literal(&cuenta.dir.to_string_lossy()))
+    } else {
+        format!("Remove-Item Env:{variable} -ErrorAction SilentlyContinue")
     };
     let carpeta = ruta.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     format!("{entorno}; $env:Path = {} + ';' + $env:Path", literal(&carpeta))
@@ -97,36 +101,34 @@ pub fn abrir_terminal(id: &str, cfg: &Config) -> Result<(), String> {
     let cuenta = cuentas::buscar(id).ok_or("cuenta")?;
     let ruta = binario(&cuenta.servicio, cfg).ok_or("cli")?;
     let titulo = cuentas::titulo(id);
-    let comando = cuenta.servicio.to_ascii_lowercase();
-    let guion = format!(
-        "{}; $Host.UI.RawUI.WindowTitle = {}; Write-Host {}",
-        entorno_powershell(&cuenta, &ruta),
-        literal(&titulo),
-        literal(&format!("{titulo} · {} · {comando}", cuenta.dir.to_string_lossy()))
-    );
-    lanzar_terminal(&titulo, &guion)
+    let guion = guion_terminal(&cuenta, &ruta, &titulo);
+    lanzar_terminal(&cuenta, &guion)
+}
+
+fn guion_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str) -> String {
+    format!(
+        "{}; $Host.UI.RawUI.WindowTitle = {}; Write-Host {}; & {}",
+        entorno_powershell(cuenta, ruta),
+        literal(titulo),
+        literal(&format!("{titulo} · {}", cuenta.dir.to_string_lossy())),
+        literal(&ruta.to_string_lossy())
+    )
 }
 
 #[cfg(windows)]
-fn lanzar_terminal(titulo: &str, guion: &str) -> Result<(), String> {
+fn lanzar_terminal(cuenta: &cuentas::Cuenta, guion: &str) -> Result<(), String> {
     use base64::Engine;
     use std::os::windows::process::CommandExt;
     let bytes: Vec<u8> = guion.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let codificado = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let powershell = ["powershell", "-NoLogo", "-NoExit", "-EncodedCommand", &codificado];
-    if Command::new("wt.exe").args(["-w", "0", "new-tab", "--title", titulo, "--suppressApplicationTitle"]).args(powershell).spawn().is_ok() {
-        return Ok(());
-    }
-    Command::new("cmd")
-        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -EncodedCommand {codificado}"))
-        .creation_flags(0x0800_0000)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut cmd = Command::new("cmd");
+    cmd.raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -EncodedCommand {codificado}"));
+    entorno_cuenta(&mut cmd, cuenta);
+    cmd.creation_flags(0x0800_0000).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(not(windows))]
-fn lanzar_terminal(_titulo: &str, _guion: &str) -> Result<(), String> {
+fn lanzar_terminal(_cuenta: &cuentas::Cuenta, _guion: &str) -> Result<(), String> {
     Err("en Linux la terminal la abre luse".into())
 }
 
@@ -354,7 +356,11 @@ mod tests {
         };
         let linea = entorno_powershell(&cuenta, std::path::Path::new("/opt/bin/claude"));
         assert_eq!(linea, "$env:CLAUDE_CONFIG_DIR = '/tmp/o''brien/.claude-3'; $env:Path = '/opt/bin' + ';' + $env:Path");
-        let predeterminada = cuentas::Cuenta { dir: cuentas::dir_predeterminada("Codex"), servicio: "Codex".into(), ..cuenta };
+        let guion = guion_terminal(&cuenta, std::path::Path::new("/opt/bin/claude"), "Claude · AN");
+        assert!(guion.starts_with(&linea) && guion.ends_with("; & '/opt/bin/claude'"));
+        let predeterminada = cuentas::Cuenta { dir: rutas::home().join(".codex"), servicio: "Codex".into(), ..cuenta.clone() };
         assert!(entorno_powershell(&predeterminada, std::path::Path::new("/opt/bin/codex")).starts_with("Remove-Item Env:CODEX_HOME"));
+        let otra = cuentas::Cuenta { dir: PathBuf::from("/datos/claude"), id: "Claude".into(), ..cuenta };
+        assert!(entorno_powershell(&otra, std::path::Path::new("/opt/bin/claude")).starts_with("$env:CLAUDE_CONFIG_DIR = '/datos/claude'"));
     }
 }

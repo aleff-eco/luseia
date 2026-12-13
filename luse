@@ -337,29 +337,33 @@ def cuenta(cid):
 
 
 def identidad(c):
-    nombre = correo = plan = None
     if c["servicio"] == "Claude":
-        ruta = os.path.join(HOME, ".claude.json") if c["dir"] == os.path.join(HOME, ".claude") \
-            else os.path.join(c["dir"], ".claude.json")
-        o = leer(ruta, "oauthAccount") or {}
-        nombre, correo = o.get("displayName") or o.get("fullName"), o.get("emailAddress")
-        nivel = str(o.get("organizationRateLimitTier") or "").lower()
-        plan = "Max" if "max" in nivel else "Pro" if "pro" in nivel else None
+        sesion = leer(auth(c), "claudeAiOauth") or {}
+        uuid = sesion.get("accountUuid")
+        archivos = [os.path.join(c["dir"], ".claude.json")]
+        if not variable_necesaria(c):
+            archivos.insert(0, os.path.join(HOME, ".claude.json"))
+        o = next((o for o in (leer(a, "oauthAccount") for a in archivos)
+                  if isinstance(o, dict) and (not uuid or o.get("accountUuid") == uuid)), {})
+        correo = o.get("emailAddress")
+        nivel = str(sesion.get("rateLimitTier") or o.get("organizationRateLimitTier") or "").lower()
+        plan = str(sesion.get("subscriptionType") or "").capitalize() or \
+            ("Max" if "max" in nivel else "Pro" if "pro" in nivel else None)
     else:
         partes = (leer(auth(c), "tokens", "id_token") or "").split(".")
         try:
             j = json.loads(base64.urlsafe_b64decode(partes[1] + "=" * (-len(partes[1]) % 4))) if len(partes) == 3 else {}
         except ValueError:
             j = {}
-        nombre, correo = j.get("name"), j.get("email")
+        correo = j.get("email") or j.get("name")
         plan = ((j.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type") or "").capitalize() or None
-    original = nombre or correo or c["id"]
+    original = correo or c["id"]
     alias = c.get("alias")
-    palabras = [p for p in (alias or nombre or "").split() if p[:1].isalnum()]
+    palabras = [p for p in (alias or "").split() if p[:1].isalnum()]
     letras = "".join(p[0] for p in palabras[:2]) if len(palabras) > 1 else \
         re.sub(r"[^A-Za-z0-9]", "", palabras[0] if palabras else (correo or "").split("@")[0])[:2]
     return {"nombre": alias or original, "original": original, "alias": alias,
-            "iniciales": letras.upper() or c["id"][-2:], "plan": plan}
+            "iniciales": letras.upper() or re.sub(r"\D", "", c["id"]) or "1", "plan": plan}
 
 
 def cuentas_info():
@@ -422,10 +426,14 @@ def mover_cuenta(cid, paso):
     return ordenar_cuentas(ids)
 
 
+def variable_necesaria(c):
+    return os.path.realpath(c["dir"]) != os.path.realpath(os.path.join(HOME, ".claude" if c["servicio"] == "Claude" else ".codex"))
+
+
 def entorno_cuenta(c, ruta=None):
     env = entorno_cli(ruta) if ruta else dict(os.environ)
     env.pop(VARIABLE[c["servicio"]], None)
-    if not predeterminada(c):
+    if variable_necesaria(c):
         env[VARIABLE[c["servicio"]]] = c["dir"]
     return env
 
@@ -1484,7 +1492,7 @@ def lanzar_terminal(guion):
 
 def entorno_shell(c, ruta):
     variable = VARIABLE[c["servicio"]]
-    entorno = f"unset {variable}" if predeterminada(c) else f"export {variable}={shlex.quote(c['dir'])}"
+    entorno = f"export {variable}={shlex.quote(c['dir'])}" if variable_necesaria(c) else f"unset {variable}"
     return f"{entorno}; export PATH={shlex.quote(os.path.dirname(ruta))}:\"$PATH\""
 
 
@@ -1495,10 +1503,11 @@ def abrir_terminal(clave):
     ruta = binario(c["servicio"], config())
     if not ruta:
         return {"ok": False, "error": "cli", "mensaje": sin_cli(c["servicio"])}
-    titulo = f"{c['servicio']} · {identidad(c)['nombre']}"
-    aviso = f"{titulo} · {c['dir']} · {CLI[c['servicio']]}"
+    nombre = identidad(c)["nombre"]
+    titulo = c["servicio"] if nombre == c["id"] else f"{c['servicio']} · {nombre}"
+    aviso = f"{titulo} · {c['dir']}"
     guion = f"{entorno_shell(c, ruta)}; printf '\\033]0;%s\\007%s\\n' {shlex.quote(titulo)} {shlex.quote(aviso)}; " \
-            'exec "${SHELL:-sh}"'
+            f'{shlex.quote(ruta)}; exec "${{SHELL:-sh}}"'
     if lanzar_terminal(guion):
         return {"ok": True}
     return {"ok": False, "error": "terminal", "mensaje": tx(

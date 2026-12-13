@@ -54,9 +54,9 @@ fn preferencias_guardadas() -> Value {
     p
 }
 
-fn buscar_version(app: &AppHandle) {
-    let Ok(actualizador) = app.updater() else { return };
-    let Ok(resultado) = tauri::async_runtime::block_on(actualizador.check()) else { return };
+fn buscar_version(app: &AppHandle) -> bool {
+    let Ok(actualizador) = app.updater() else { return false };
+    let Ok(resultado) = tauri::async_runtime::block_on(actualizador.check()) else { return false };
     let nueva = resultado.map(|actualizacion| actualizacion.version);
     let compartido = app.state::<Compartido>();
     let mut guardada = compartido.version_nueva.lock().unwrap();
@@ -64,6 +64,7 @@ fn buscar_version(app: &AppHandle) {
         guardada.clone_from(&nueva);
         let _ = app.emit("version_nueva", nueva);
     }
+    true
 }
 
 #[tauri::command]
@@ -647,8 +648,8 @@ fn main() {
             actualizar_bandeja(&handle, &uso::consultar(false, false));
             let buscador = handle.clone();
             std::thread::spawn(move || loop {
-                buscar_version(&buscador);
-                std::thread::sleep(Duration::from_secs(6 * 3600));
+                let espera = if buscar_version(&buscador) { 6 * 3600 } else { 600 };
+                std::thread::sleep(Duration::from_secs(espera));
             });
             std::thread::spawn(move || ciclo(handle));
             Ok(())

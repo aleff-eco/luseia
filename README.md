@@ -189,11 +189,11 @@ En la misma pestaña eliges los umbrales de uso y de qué eventos quieres entera
 
 Puedes usar LUSE con una sola cuenta o con varias: por ejemplo, tres de Claude y ninguna de Codex. Cada cuenta vive en su propia carpeta (`~/.claude-2`, `~/.codex-2`…), como ya lo admiten las CLI oficiales con `CLAUDE_CONFIG_DIR` y `CODEX_HOME`.
 
-- **Iniciales automáticas**: salen del nombre de la cuenta (Aleff Espinosa → AE) o del correo, y aparecen junto al icono cuando tienes más de una del mismo servicio.
+- **Nombre e iniciales automáticos**: cada cuenta se muestra con su correo, y las iniciales salen de él (ana.lopez@… → AN). Aparecen junto al icono cuando tienes más de una del mismo servicio.
 - **Menú ⋮**: cada cuenta tiene su menú con Cambiar nombre, Ocultar de la barra, Abrir en terminal, Usar en este equipo y Cerrar sesión y quitar.
-- **Abrir en terminal**: abre una terminal nueva con esa cuenta y solo su configuración (`settings.json`, `CLAUDE.md` y skills de su carpeta). Puedes tener varias abiertas a la vez, cada una con una cuenta distinta, incluso en el mismo proyecto.
+- **Abrir en terminal**: abre una terminal nueva con esa cuenta, ya dentro de Claude o Codex, y solo su configuración (`settings.json`, `CLAUDE.md` y skills de su carpeta). Puedes tener varias abiertas a la vez, cada una con una cuenta distinta, incluso en el mismo proyecto.
 - **Usar en este equipo**: la vuelve la cuenta predeterminada, la que usan las terminales normales y los editores.
-- **Cambiar nombre**: pones el nombre con que se muestra la cuenta («Aleff trabajo» → AT). Útil si tus cuentas se llaman igual. Déjalo vacío para volver al automático.
+- **Cambiar nombre**: pones el nombre con que se muestra la cuenta («Aleff trabajo» → AT). Útil si tus cuentas se llaman igual. Déjalo vacío para volver al correo.
 - **Ordenar**: arrastra la manija ⠿ (o usa ↑ ↓ con ella enfocada) para elegir el orden de las cuentas en la barra, el dashboard y Fresh Start.
 - **Mostrar u ocultar en la barra**: quitas una cuenta de la barra sin dejar de consultarla; sigue en el dashboard, en Fresh Start y en los avisos. Si ocultas todas, la barra muestra solo el logo de LUSE.
 - **Añadir**: en **Configuración › General › Añadir cuenta** (o `luse cuentas agregar claude`) se abre el inicio de sesión con su QR.
@@ -289,6 +289,14 @@ cd windows && cargo test -p luse-core        # lógica de Windows, con los mismo
 Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI.
 
 Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+
+## Novedades de la 1.3.7
+
+- **Abrir en terminal arranca Claude o Codex de una vez** con la cuenta elegida. En Windows abre una consola nueva con la cuenta ya puesta; antes podía fallar al pasar por Windows Terminal.
+- **El nombre de cada cuenta es su correo** hasta que le pongas otro; si lo borras, vuelve al correo.
+- **LUSE ya no muestra el nombre de otra cuenta:** comprueba que la identidad corresponda a la sesión guardada. Si no coincide, muestra la cuenta sin nombre en vez de uno equivocado.
+- En Windows, la cuenta predeterminada guarda su identidad donde la leen Claude Code y LUSE, y con `CLAUDE_CONFIG_DIR` o `CODEX_HOME` definidos se abre la carpeta correcta.
+- Si la primera búsqueda de actualizaciones falla (por ejemplo, sin red al encender), LUSE vuelve a intentarlo a los 10 minutos.
 
 ## Novedades de la 1.3.6
 
