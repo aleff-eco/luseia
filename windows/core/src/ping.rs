@@ -111,9 +111,8 @@ pub fn login(id: &str, cfg: &Config) -> Result<i32, String> {
     cmd.status().map(|status| status.code().unwrap_or(1)).map_err(|e| e.to_string())
 }
 
-pub fn cerrar_sesion(cuenta: &cuentas::Cuenta) {
-    let cfg = crate::renovar::config();
-    let Some(ruta) = binario(&cuenta.servicio, &cfg) else { return };
+pub fn cerrar_sesion(cuenta: &cuentas::Cuenta, cfg: &Config) {
+    let Some(ruta) = binario(&cuenta.servicio, cfg) else { return };
     #[cfg(windows)]
     let mut cmd = {
         let mut cmd = Command::new("cmd");

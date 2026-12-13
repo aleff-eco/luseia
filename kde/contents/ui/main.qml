@@ -1012,8 +1012,8 @@ PlasmoidItem {
                         spacing: Kirigami.Units.largeSpacing
                         PlasmaComponents.Label {
                             text: restablecer.confirmar
-                                ? root.t("Se apagan Close & Go y el Fresh Start, se borra la caché y todo vuelve a los valores de fábrica.",
-                                         "Close & Go and Fresh Start turn off, the cache is cleared and everything returns to defaults.")
+                                ? root.t("Se cierran todas las sesiones de Claude y Codex de este equipo, se apagan Close & Go y el Fresh Start y todo vuelve a los valores de fábrica.",
+                                         "Every Claude and Codex session on this computer is signed out, Close & Go and Fresh Start turn off and everything returns to defaults.")
                                 : root.t("Si algo deja de funcionar, vuelve a empezar desde cero.", "If something stops working, start over from scratch.")
                             font: Kirigami.Theme.smallFont
                             opacity: 0.7

@@ -465,26 +465,44 @@ def eliminar_cuenta(cid):
     c = cuenta(cid)
     if not c:
         return {"ok": False, "mensaje": tx("Esa cuenta no existe", "That account does not exist")}
-    ruta = binario(c["servicio"], config())
-    if ruta:
-        try:
-            subprocess.run([ruta, *(["auth", "logout"] if c["servicio"] == "Claude" else ["logout"])],
-                           env=entorno_cuenta(c, ruta), stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    if sesion_iniciada(c):
-        try:
-            os.remove(auth(c))
-        except OSError:
-            pass
-    if c.get("creada") and not predeterminada(c):
-        shutil.rmtree(c["dir"], ignore_errors=True)
+    cerrar_sesion(c, config())
     guardar(CUENTAS, [x for x in lista_cuentas() if x["id"] != cid])
     cfg = olvidar(cid)
     if cid in (cfg.get("cuentas") or {}):
         del cfg["cuentas"][cid]
         guardar(RENOVAR, cfg)
     return {"ok": True, "cuentas": cuentas_info()}
+
+
+def cerrar_sesion(c, cfg):
+    ruta = binario(c["servicio"], cfg)
+    if ruta:
+        try:
+            subprocess.run([ruta, *(["auth", "logout"] if c["servicio"] == "Claude" else ["logout"])],
+                           env=entorno_cuenta(c, ruta), stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        os.remove(auth(c))
+    except OSError:
+        pass
+    if c.get("creada") and not predeterminada(c):
+        shutil.rmtree(c["dir"], ignore_errors=True)
+
+
+def cerrar_todas(cfg):
+    todas = lista_cuentas()
+    for servicio, prefijo in (("Claude", ".claude"), ("Codex", ".codex")):
+        for nombre in os.listdir(HOME):
+            c = {"id": nombre, "servicio": servicio, "dir": os.path.join(HOME, nombre)}
+            if (nombre == prefijo or nombre.startswith(prefijo + "-")) and os.path.isdir(c["dir"]) \
+                    and sesion_iniciada(c) and all(os.path.realpath(x["dir"]) != os.path.realpath(c["dir"]) for x in todas):
+                todas.append(c)
+    hilos = [threading.Thread(target=cerrar_sesion, args=(c, cfg)) for c in todas]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
 
 
 def en_uso(servicio):
@@ -1638,8 +1656,10 @@ def comando_login(args):
     return codigo
 
 def restablecer():
-    rutas = config().get("rutas") or {}
+    cfg = config()
+    rutas = cfg.get("rutas") or {}
     activar(False)
+    cerrar_todas(cfg)
     for archivo in unidades():
         try:
             os.remove(os.path.join(UNIDADES, archivo))

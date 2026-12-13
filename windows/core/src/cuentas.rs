@@ -133,17 +133,20 @@ fn detectar(home: &Path, predeterminadas: &BTreeMap<String, PathBuf>, servicios:
     cuentas
 }
 
+fn predeterminadas() -> BTreeMap<String, PathBuf> {
+    BTreeMap::from([
+        ("Claude".to_string(), dir_predeterminada("Claude")),
+        ("Codex".to_string(), dir_predeterminada("Codex")),
+    ])
+}
+
 fn cargar_sin_candado() -> Vec<Cuenta> {
     let ruta = rutas::cuentas();
     if ruta.exists() {
         return rutas::leer_como(&ruta);
     }
-    let predeterminadas = BTreeMap::from([
-        ("Claude".to_string(), dir_predeterminada("Claude")),
-        ("Codex".to_string(), dir_predeterminada("Codex")),
-    ]);
     let servicios = rutas::leer(&rutas::servicios());
-    let cuentas = detectar(&rutas::home(), &predeterminadas, servicios.as_ref());
+    let cuentas = detectar(&rutas::home(), &predeterminadas(), servicios.as_ref());
     let _ = rutas::guardar(&ruta, &cuentas);
     let _ = fs::remove_file(rutas::servicios());
     cuentas
@@ -429,12 +432,33 @@ pub fn eliminar(id: &str) -> Value {
     let cuenta = cuentas.remove(posicion);
     let _ = rutas::guardar(&rutas::cuentas(), &cuentas);
     drop(_candado);
-    ping::cerrar_sesion(&cuenta);
-    if cuenta.creada && !predeterminada(&cuenta) {
-        let _ = fs::remove_dir_all(&cuenta.dir);
-    }
+    cerrar_y_borrar(&cuenta, &crate::renovar::config());
     limpiar_id(id);
     json()
+}
+
+fn cerrar_y_borrar(cuenta: &Cuenta, cfg: &crate::renovar::Config) {
+    ping::cerrar_sesion(cuenta, cfg);
+    let _ = fs::remove_file(credenciales(cuenta));
+    if cuenta.creada && !predeterminada(cuenta) {
+        let _ = fs::remove_dir_all(&cuenta.dir);
+    }
+}
+
+pub fn cerrar_todas(cfg: &crate::renovar::Config) {
+    let _candado = rutas::candado("cuentas.lock");
+    let mut cuentas = cargar_sin_candado();
+    for cuenta in detectar(&rutas::home(), &predeterminadas(), None) {
+        if cuentas.iter().all(|otra| otra.servicio != cuenta.servicio || otra.dir != cuenta.dir) {
+            cuentas.push(cuenta);
+        }
+    }
+    std::thread::scope(|hilos| {
+        for cuenta in &cuentas {
+            hilos.spawn(move || cerrar_y_borrar(cuenta, cfg));
+        }
+    });
+    let _ = fs::remove_file(rutas::cuentas());
 }
 
 fn escribir_opcional(ruta: &Path, contenido: Option<&[u8]>) -> std::io::Result<()> {

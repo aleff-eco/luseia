@@ -266,18 +266,18 @@ pub fn estado_json() -> Value {
 }
 
 pub fn restablecer() -> Value {
-    let rutas_cli = config().rutas;
+    let previo = config();
     closego::desactivar();
+    cuentas::cerrar_todas(&previo);
     tarea::armar(None);
     for ruta in [rutas::estado(), rutas::uso(), rutas::local(), rutas::cache().join("tarea.json")] {
         let _ = std::fs::remove_file(ruta);
     }
     let _ = std::fs::remove_dir_all(rutas::ping());
-    let _ = std::fs::remove_file(rutas::cuentas());
     let _ = std::fs::remove_file(rutas::servicios());
     let _ = std::fs::remove_file(rutas::avisos());
     let _ = std::fs::remove_file(rutas::avisos_estado());
-    let _ = rutas::guardar(&rutas::renovar(), &Config { rutas: rutas_cli, ..Config::default() });
+    let _ = rutas::guardar(&rutas::renovar(), &Config { rutas: previo.rutas, ..Config::default() });
     if let Ok(exe) = std::env::current_exe() {
         let _ = statusline::instalar(&exe);
     }
