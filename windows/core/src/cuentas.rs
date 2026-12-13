@@ -179,10 +179,19 @@ fn identidad_claude(cuenta: &Cuenta) -> Identidad {
         .unwrap_or_default();
     let correo = oauth.get("emailAddress").and_then(Value::as_str) == Some(nombre.as_str())
         && !["displayName", "fullName"].into_iter().any(|clave| oauth.get(clave).and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
-    let plan = ["organizationRateLimitTier", "billingType"]
-        .into_iter()
-        .find_map(|clave| oauth.get(clave).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+    let plan = plan_claude(oauth.get("organizationRateLimitTier").and_then(Value::as_str).unwrap_or_default());
     Identidad { nombre, plan, correo }
+}
+
+fn plan_claude(nivel: &str) -> Option<String> {
+    let nivel = nivel.to_ascii_lowercase();
+    if nivel.contains("max") {
+        Some("Max".into())
+    } else if nivel.contains("pro") {
+        Some("Pro".into())
+    } else {
+        None
+    }
 }
 
 fn identidad_codex(cuenta: &Cuenta) -> Identidad {
@@ -691,6 +700,13 @@ mod tests {
             Identidad { nombre: "Ana Estevez".into(), ..Default::default() },
         ];
         assert_eq!(iniciales_unicas(&cuentas, &identidades), vec!["AE", "AE2"]);
+    }
+
+    #[test]
+    fn traduce_nivel_de_claude() {
+        assert_eq!(plan_claude("default_claude_max_20x").as_deref(), Some("Max"));
+        assert_eq!(plan_claude("default_claude_pro").as_deref(), Some("Pro"));
+        assert_eq!(plan_claude("default_raven"), None);
     }
 
     #[test]

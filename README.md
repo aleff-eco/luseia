@@ -291,6 +291,7 @@ Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se compart
 - **Conexiones más seguras en Windows:** las consultas de uso y los avisos usan TLS con intercambio de claves post-cuántico.
 - **Restablecer cierra todas las sesiones:** cierra la sesión de cada cuenta de Claude y Codex del equipo, también las carpetas `.claude-N` y `.codex-N` que no estaban en la lista, para que ninguna cuenta reaparezca después.
 - **Eliminar una cuenta borra sus credenciales** aunque falle el cierre de sesión de la CLI.
+- El plan de Claude en Windows se muestra como Max o Pro en lugar del nombre interno del nivel.
 - Dependencias de Windows al día.
 
 ## Novedades de la 1.3.4
