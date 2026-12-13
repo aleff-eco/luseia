@@ -74,6 +74,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .icono:disabled { opacity: 0.4; cursor: default; }
 #engranaje svg { stroke-width: 2; }
 #boton-info { position: relative; }
+#boton-info.con-version::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 2px var(--fondo); }
 #boton-info.con-errores::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--critico); box-shadow: 0 0 0 2px var(--fondo); }
 
 .pagina { min-height: 0; display: flex; flex-direction: column; gap: 14px; animation: entrar var(--duracion) ease-out; }
@@ -209,6 +210,7 @@ h2 { font-size: 11.5px; font-weight: 600; color: var(--suave); letter-spacing: 0
 #info { display: flex; flex-direction: column; gap: 12px; }
 .info-marca { display: flex; align-items: center; gap: 12px; }
 .info-marca img { width: 32px; height: 32px; }
+.info-marca .chip { margin-left: auto; }
 .info-lista { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 8px; }
 .info-lista dt { min-width: 0; display: flex; flex-direction: column; }
 .info-lista dt small { color: var(--suave); font-size: 11.5px; }

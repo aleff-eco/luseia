@@ -14,6 +14,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_positioner::{Position, WindowExt};
+use tauri_plugin_updater::UpdaterExt;
 
 const ANCHO: f64 = 360.0;
 const ENLACES: [(&str, &str); 5] = [
@@ -32,6 +33,7 @@ struct Compartido {
     closego: Mutex<Option<Arc<AtomicBool>>>,
     muestreo: Mutex<recursos::Muestreo>,
     bandejas: Mutex<Vec<String>>,
+    version_nueva: Mutex<Option<String>>,
 }
 
 fn milis() -> u64 {
@@ -50,6 +52,34 @@ fn preferencias_guardadas() -> Value {
         p = json!({});
     }
     p
+}
+
+fn buscar_version(app: &AppHandle) {
+    let Ok(actualizador) = app.updater() else { return };
+    let Ok(resultado) = tauri::async_runtime::block_on(actualizador.check()) else { return };
+    let nueva = resultado.map(|actualizacion| actualizacion.version);
+    let compartido = app.state::<Compartido>();
+    let mut guardada = compartido.version_nueva.lock().unwrap();
+    if *guardada != nueva {
+        guardada.clone_from(&nueva);
+        let _ = app.emit("version_nueva", nueva);
+    }
+}
+
+#[tauri::command]
+async fn instalar_version(app: AppHandle) -> Result<(), String> {
+    let actualizacion = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("LUSE ya está al día")?;
+    if let Err(error) = actualizacion.download_and_install(|_, _| {}, || {}).await {
+        errores::registrar("Actualizar LUSE", &error.to_string());
+        return Err(error.to_string());
+    }
+    app.restart()
 }
 
 fn ventana(app: &AppHandle) -> Option<WebviewWindow> {
@@ -476,6 +506,7 @@ fn info(app: AppHandle) -> Value {
     let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     json!({
         "version": app.package_info().version.to_string(),
+        "nueva": app.state::<Compartido>().version_nueva.lock().unwrap().clone(),
         "closeGo": closego::disponible(),
         "terminal": carpeta.is_some_and(|dir| terminal::instalada(&dir)),
     })
@@ -548,6 +579,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| mostrar(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_positioner::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Compartido::default())
         .invoke_handler(tauri::generate_handler![
             datos,
@@ -579,6 +611,7 @@ fn main() {
             errores_lista,
             registrar_error,
             borrar_errores,
+            instalar_version,
             salir
         ])
         .setup(|app| {
@@ -606,6 +639,11 @@ fn main() {
             }
 
             actualizar_bandeja(&handle, &uso::consultar(false, false));
+            let buscador = handle.clone();
+            std::thread::spawn(move || loop {
+                buscar_version(&buscador);
+                std::thread::sleep(Duration::from_secs(6 * 3600));
+            });
             std::thread::spawn(move || ciclo(handle));
             Ok(())
         })
