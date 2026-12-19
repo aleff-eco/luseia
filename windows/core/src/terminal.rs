@@ -1,37 +1,82 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-pub const ORIGEN: &str = "luse-cli.exe";
-const LEGADO: &str = "luse.com";
+pub use imp::{desinstalar, instalada, instalar};
 
-fn carpeta_bin(dir: &Path) -> PathBuf {
-    dir.join("bin")
+#[cfg(windows)]
+mod imp {
+    use super::path_usuario;
+    use std::path::{Path, PathBuf};
+
+    const ORIGEN: &str = "luse-cli.exe";
+    const LEGADO: &str = "luse.com";
+
+    fn carpeta_bin(dir: &Path) -> PathBuf {
+        dir.join("bin")
+    }
+
+    fn destino(dir: &Path) -> PathBuf {
+        carpeta_bin(dir).join("luse.exe")
+    }
+
+    pub fn instalada(dir: &Path) -> bool {
+        destino(dir).is_file()
+    }
+
+    pub fn instalar(dir: &Path) -> bool {
+        quitar_legado(dir);
+        std::fs::create_dir_all(carpeta_bin(dir)).is_ok()
+            && std::fs::copy(dir.join(ORIGEN), destino(dir)).is_ok()
+            && path_usuario(&carpeta_bin(dir), true)
+    }
+
+    pub fn desinstalar(dir: &Path) {
+        quitar_legado(dir);
+        let _ = std::fs::remove_file(destino(dir));
+        let _ = std::fs::remove_dir(carpeta_bin(dir));
+        path_usuario(&carpeta_bin(dir), false);
+    }
+
+    fn quitar_legado(dir: &Path) {
+        let _ = std::fs::remove_file(dir.join(LEGADO));
+        path_usuario(dir, false);
+    }
 }
 
-fn destino(dir: &Path) -> PathBuf {
-    carpeta_bin(dir).join("luse.exe")
-}
+#[cfg(not(windows))]
+mod imp {
+    use std::path::{Path, PathBuf};
 
-pub fn instalada(dir: &Path) -> bool {
-    destino(dir).is_file()
-}
+    fn enlace() -> PathBuf {
+        crate::rutas::home().join(".local").join("bin").join("luse")
+    }
 
-pub fn instalar(dir: &Path) -> bool {
-    quitar_legado(dir);
-    std::fs::create_dir_all(carpeta_bin(dir)).is_ok()
-        && std::fs::copy(dir.join(ORIGEN), destino(dir)).is_ok()
-        && path_usuario(&carpeta_bin(dir), true)
-}
+    fn origen(dir: &Path) -> PathBuf {
+        dir.join("luse-cli")
+    }
 
-pub fn desinstalar(dir: &Path) {
-    quitar_legado(dir);
-    let _ = std::fs::remove_file(destino(dir));
-    let _ = std::fs::remove_dir(carpeta_bin(dir));
-    path_usuario(&carpeta_bin(dir), false);
-}
+    pub fn instalada(dir: &Path) -> bool {
+        std::fs::read_link(enlace()).is_ok_and(|destino| destino == origen(dir)) && origen(dir).is_file()
+    }
 
-fn quitar_legado(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join(LEGADO));
-    path_usuario(dir, false);
+    pub fn instalar(dir: &Path) -> bool {
+        let enlace = enlace();
+        if !origen(dir).is_file() || enlace.parent().is_none_or(|carpeta| std::fs::create_dir_all(carpeta).is_err()) {
+            return false;
+        }
+        let temporal = enlace.with_extension(format!("{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&temporal);
+        let ok = std::os::unix::fs::symlink(origen(dir), &temporal).is_ok() && std::fs::rename(&temporal, &enlace).is_ok();
+        if !ok {
+            let _ = std::fs::remove_file(&temporal);
+        }
+        ok
+    }
+
+    pub fn desinstalar(dir: &Path) {
+        if std::fs::read_link(enlace()).is_ok_and(|destino| destino == origen(dir)) {
+            let _ = std::fs::remove_file(enlace());
+        }
+    }
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -95,11 +140,6 @@ fn path_usuario(dir: &Path, agregar: bool) -> bool {
         };
     }
     ok
-}
-
-#[cfg(not(windows))]
-fn path_usuario(_dir: &Path, _agregar: bool) -> bool {
-    false
 }
 
 #[cfg(test)]

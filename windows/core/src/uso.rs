@@ -70,7 +70,7 @@ fn token(cuenta: &cuentas::Cuenta) -> Option<Value> {
         "Claude" => &["claudeAiOauth"],
         _ => &["tokens"],
     };
-    let mut v = rutas::leer(&cuentas::credenciales(cuenta))?;
+    let mut v = cuentas::leer_credenciales(cuenta)?;
     for c in claves {
         v = v.get(c)?.clone();
     }
@@ -272,7 +272,7 @@ pub fn consultar(red: bool, forzar: bool) -> DatosCuentas {
             }
         }
         let reautenticado = matches!(anterior.codigo, Some(401 | 403))
-            && rutas::modificado(&cuentas::credenciales(cuenta)) > anterior.fallo.unwrap_or(0.0);
+            && cuentas::credenciales_modificadas(cuenta) > anterior.fallo.unwrap_or(0.0);
         let esperando = anterior.reintentar.unwrap_or(0.0) > ahora && !reautenticado;
         let ultimo = anterior.actualizado.unwrap_or(0.0).max(anterior.fallo.unwrap_or(0.0));
         let reciente = ahora - ultimo < if forzar { INTERVALO_FORZADO } else { INTERVALO };

@@ -7,6 +7,11 @@ pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_default()
 }
 
+pub fn exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(if cfg!(windows) { exe } else { fs::canonicalize(&exe).unwrap_or(exe) })
+}
+
 pub fn config() -> PathBuf {
     dirs::config_dir().unwrap_or_else(home).join("luse")
 }

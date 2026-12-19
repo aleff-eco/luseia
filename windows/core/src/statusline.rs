@@ -32,7 +32,7 @@ fn escribir_settings(cfg: &Value) -> io::Result<()> {
 }
 
 pub fn ejecutable() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = rutas::exe()?;
     let cli = exe.with_file_name(if cfg!(windows) { "luse-cli.exe" } else { "luse-cli" });
     Some(if cli.is_file() { cli } else { exe })
 }

@@ -225,13 +225,32 @@ pub fn es_espanol() -> bool {
             return String::from_utf16_lossy(&nombre[..largo as usize - 1]).to_ascii_lowercase().starts_with("es");
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        static IDIOMA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return *IDIOMA.get_or_init(|| {
+            std::process::Command::new("/usr/bin/defaults")
+                .args(["read", "-g", "AppleLanguages"])
+                .output()
+                .ok()
+                .and_then(|salida| String::from_utf8(salida.stdout).ok())
+                .is_some_and(|texto| primer_idioma(&texto).starts_with("es"))
+        });
+    }
+    #[allow(unreachable_code)]
     false
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn primer_idioma(lista: &str) -> String {
+    lista.lines().nth(1).unwrap_or_default().trim().trim_end_matches(',').trim_matches('"').to_ascii_lowercase()
 }
 
 fn equipo() -> String {
     ["COMPUTERNAME", "HOSTNAME"]
         .into_iter()
         .find_map(|clave| std::env::var(clave).ok().filter(|v| !v.is_empty()))
+        .or_else(|| sysinfo::System::host_name().ok())
         .and_then(|nombre| nombre.split('.').next().map(str::to_string))
         .unwrap_or_else(|| "LUSE".into())
 }
@@ -544,6 +563,12 @@ pub fn proximo_reinicio() -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lee_el_primer_idioma_de_macos() {
+        assert_eq!(primer_idioma("(\n    en,\n    \"es-419\"\n)\n"), "en");
+        assert_eq!(primer_idioma("(\n    \"es-MX\",\n    en\n)\n"), "es-mx");
+    }
 
     fn datos(sesion: f64, reinicio: f64) -> BTreeMap<String, uso::Datos> {
         BTreeMap::from([(

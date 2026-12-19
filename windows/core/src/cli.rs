@@ -62,7 +62,7 @@ pub fn ejecutar(args: &[String]) -> Option<i32> {
         println!("{}", serde_json::to_string(&datos).unwrap_or_default());
         return Some(0);
     }
-    let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let carpeta = crate::rutas::exe().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     if tiene("--instalar-cli") {
         tarea::limpiar();
         if let Some(exe) = statusline::ejecutable() {

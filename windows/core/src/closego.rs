@@ -146,7 +146,117 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use crate::rutas;
+    use serde_json::json;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Mutex, PoisonError};
+
+    const PMSET: &str = "/usr/bin/pmset";
+    static CAFEINA: Mutex<Option<Child>> = Mutex::new(None);
+
+    fn salida(programa: &str, args: &[&str]) -> Option<String> {
+        let s = Command::new(programa).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        s.status.success().then(|| String::from_utf8_lossy(&s.stdout).into_owned())
+    }
+
+    fn sueno_desactivado() -> Option<bool> {
+        let texto = salida(PMSET, &["-g"])?;
+        Some(texto.lines().any(|l| {
+            let mut partes = l.split_whitespace();
+            partes.next() == Some("SleepDisabled") && partes.next() == Some("1")
+        }))
+    }
+
+    fn fijar(valor: &str) -> bool {
+        Command::new("/usr/bin/sudo")
+            .args(["-n", PMSET, "disablesleep", valor])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    fn regla(usuario: &str) -> String {
+        format!("{usuario} ALL=(root) NOPASSWD: {PMSET} disablesleep 1, {PMSET} disablesleep 0")
+    }
+
+    fn pedir_permiso() -> Result<(), String> {
+        let usuario = salida("/usr/bin/id", &["-un"]).map(|u| u.trim().to_string()).filter(|u| !u.is_empty() && u.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)));
+        let usuario = usuario.ok_or("no se pudo leer el usuario")?;
+        let guion = format!(
+            "t=$(/usr/bin/mktemp /tmp/luse.XXXXXX) && printf '%s\\n' '{}' > \"$t\" && /usr/sbin/visudo -cf \"$t\" && /usr/bin/install -m 0440 -o root -g wheel \"$t\" /etc/sudoers.d/luse; r=$?; rm -f \"$t\"; exit $r",
+            regla(&usuario)
+        );
+        let aviso = if crate::avisos::es_espanol() {
+            "LUSE necesita permiso una sola vez para que el Mac no se duerma con la tapa cerrada."
+        } else {
+            "LUSE needs permission once to keep your Mac awake with the lid closed."
+        };
+        let escapar = |t: &str| t.replace('\\', "\\\\").replace('"', "\\\"");
+        let apple = format!("do shell script \"{}\" with prompt \"{}\" with administrator privileges", escapar(&guion), escapar(aviso));
+        salida("/usr/bin/osascript", &["-e", &apple]).map(|_| ()).ok_or_else(|| "macOS no dio permiso".into())
+    }
+
+    pub fn activo() -> bool {
+        rutas::tapa().exists()
+    }
+
+    pub fn disponible() -> bool {
+        salida("/usr/sbin/ioreg", &["-r", "-k", "AppleClamshellState", "-d", "1"]).is_some_and(|t| t.contains("AppleClamshellState"))
+    }
+
+    pub fn activar() -> Result<(), String> {
+        if activo() {
+            return Ok(());
+        }
+        let previo = sueno_desactivado().ok_or("pmset no respondió")?;
+        rutas::guardar(&rutas::tapa(), &json!({"sleepDisabled": previo})).map_err(|e| e.to_string())?;
+        if fijar("1") || (pedir_permiso().is_ok() && fijar("1")) {
+            Ok(())
+        } else {
+            let _ = std::fs::remove_file(rutas::tapa());
+            Err("macOS no permitió mantener el Mac despierto".into())
+        }
+    }
+
+    pub fn desactivar() {
+        let Some(v) = rutas::leer(&rutas::tapa()) else { return };
+        if v["sleepDisabled"].as_bool() == Some(true) || fijar("0") || sueno_desactivado() == Some(false) {
+            let _ = std::fs::remove_file(rutas::tapa());
+        }
+    }
+
+    pub fn bateria() -> Option<(u8, bool)> {
+        let texto = salida(PMSET, &["-g", "batt"])?;
+        let nivel = texto.lines().find(|l| l.contains("InternalBattery"))?.split_whitespace().find_map(|p| p.strip_suffix("%;"))?.parse().ok()?;
+        Some((nivel, texto.contains("'AC Power'")))
+    }
+
+    pub fn mantener_despierto(si: bool) {
+        let mut actual = CAFEINA.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut hijo) = actual.take() {
+            let _ = hijo.kill();
+            let _ = hijo.wait();
+        }
+        if si {
+            let pid = std::process::id().to_string();
+            *actual = Command::new("/usr/bin/caffeinate").args(["-i", "-w", &pid]).stdin(Stdio::null()).spawn().ok();
+        }
+    }
+
+    #[cfg(test)]
+    mod pruebas {
+        #[test]
+        fn regla_acotada_a_pmset() {
+            assert_eq!(super::regla("ana"), "ana ALL=(root) NOPASSWD: /usr/bin/pmset disablesleep 1, /usr/bin/pmset disablesleep 0");
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     pub fn activo() -> bool {
         false

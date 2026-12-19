@@ -13,6 +13,7 @@ indexmap = { version = "2", features = ["serde"] }
 qrcode = { version = "0.15.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 ureq = "3"
 
