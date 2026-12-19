@@ -7,7 +7,7 @@ use luse_core::{avisos, closego, cuentas, errores, renovar, rutas, statusline, t
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -40,9 +40,13 @@ fn milis() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+fn bloquear<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn despertar(compartido: &Compartido) {
     let (bandera, cv) = &*compartido.aviso;
-    *bandera.lock().unwrap() = true;
+    *bloquear(bandera) = true;
     cv.notify_all();
 }
 
@@ -59,7 +63,7 @@ fn buscar_version(app: &AppHandle) -> bool {
     let Ok(resultado) = tauri::async_runtime::block_on(actualizador.check()) else { return false };
     let nueva = resultado.map(|actualizacion| actualizacion.version);
     let compartido = app.state::<Compartido>();
-    let mut guardada = compartido.version_nueva.lock().unwrap();
+    let mut guardada = bloquear(&compartido.version_nueva);
     if *guardada != nueva {
         guardada.clone_from(&nueva);
         let _ = app.emit("version_nueva", nueva);
@@ -172,10 +176,10 @@ fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) -> bool {
         visibles.push("luse".into());
     }
     let compartido = app.state::<Compartido>();
-    let actuales = compartido.bandejas.lock().unwrap().clone();
-    if actuales != visibles {
-        for id in actuales {
-            let _ = app.remove_tray_by_id(&id);
+    let mut bandejas = bloquear(&compartido.bandejas);
+    if *bandejas != visibles {
+        for id in bandejas.iter() {
+            let _ = app.remove_tray_by_id(id);
         }
         let mut creadas = Vec::new();
         for id in &visibles {
@@ -184,7 +188,7 @@ fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) -> bool {
                 creadas.push(id.clone());
             }
         }
-        *compartido.bandejas.lock().unwrap() = creadas;
+        *bandejas = creadas;
     }
     let mut ok = true;
     for id in &visibles {
@@ -218,8 +222,7 @@ fn actualizar_bandeja(app: &AppHandle, datos: &uso::DatosCuentas) -> bool {
         let _ = t.set_visible(true);
     }
     if !ok {
-        let fallidas = std::mem::take(&mut *compartido.bandejas.lock().unwrap());
-        for id in fallidas {
+        for id in std::mem::take(&mut *bandejas) {
             let _ = app.remove_tray_by_id(&id);
         }
     }
@@ -246,8 +249,8 @@ fn ciclo(app: AppHandle) {
         let proximo = [proximo, avisos::proximo_reinicio()].into_iter().flatten().reduce(f64::min);
         let espera = proximo.map(|p| p - rutas::ahora()).unwrap_or(180.0).clamp(1.0, 180.0);
         let (bandera, cv) = &*aviso;
-        let guardia = bandera.lock().unwrap();
-        let (mut guardia, _) = cv.wait_timeout_while(guardia, Duration::from_secs_f64(espera), |avisado| !*avisado).unwrap();
+        let guardia = bloquear(bandera);
+        let (mut guardia, _) = cv.wait_timeout_while(guardia, Duration::from_secs_f64(espera), |avisado| !*avisado).unwrap_or_else(PoisonError::into_inner);
         *guardia = false;
     }
 }
@@ -301,7 +304,7 @@ async fn renovar_config(app: AppHandle, cambios: Value) -> Value {
 
 #[tauri::command]
 fn recursos(compartido: State<Compartido>) -> Value {
-    recursos::medir(&mut compartido.muestreo.lock().unwrap())
+    recursos::medir(&mut bloquear(&compartido.muestreo))
 }
 
 #[tauri::command]
@@ -311,14 +314,14 @@ fn logo(servicio: String) -> &'static str {
 
 #[tauri::command]
 fn close_go_estado(compartido: State<Compartido>) -> bool {
-    compartido.closego.lock().unwrap().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))
+    bloquear(&compartido.closego).as_ref().is_some_and(|a| a.load(Ordering::Relaxed))
 }
 
 #[tauri::command]
 async fn close_go(app: AppHandle, activar: bool) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let compartido = app.state::<Compartido>();
-        let mut actual = compartido.closego.lock().unwrap();
+        let mut actual = bloquear(&compartido.closego);
         let estaba_activo = actual.as_ref().is_some_and(|a| a.load(Ordering::Relaxed));
         if let Some(bandera) = actual.take() {
             bandera.store(false, Ordering::Relaxed);
@@ -350,7 +353,7 @@ async fn close_go(app: AppHandle, activar: bool) -> Result<bool, String> {
 async fn restablecer(app: AppHandle) -> Value {
     tauri::async_runtime::spawn_blocking(move || {
         let compartido = app.state::<Compartido>();
-        if let Some(bandera) = compartido.closego.lock().unwrap().take() {
+        if let Some(bandera) = bloquear(&compartido.closego).take() {
             bandera.store(false, Ordering::Relaxed);
         }
         let estado = renovar::restablecer();
@@ -391,79 +394,89 @@ fn avisos_probar() -> Value {
     avisos::estado_json()
 }
 
-#[tauri::command]
-fn cuentas() -> Value {
-    cuentas::json()
+async fn en_segundo_plano(tarea: impl FnOnce() -> Value + Send + 'static) -> Value {
+    tauri::async_runtime::spawn_blocking(tarea).await.unwrap_or(Value::Null)
 }
 
-#[tauri::command]
-fn activar_cuentas(app: AppHandle, cambios: Value) -> Value {
-    let resultado = cuentas::activar(&cambios);
+fn refrescar(app: &AppHandle, con_renovar: bool) {
     let datos = uso::consultar(false, false);
-    actualizar_bandeja(&app, &datos);
+    actualizar_bandeja(app, &datos);
     let _ = app.emit("datos", &datos);
-    let _ = app.emit("renovar", renovar::estado_json());
+    if con_renovar {
+        let _ = app.emit("renovar", renovar::estado_json());
+    }
     despertar(&app.state::<Compartido>());
-    resultado
 }
 
 #[tauri::command]
-fn editar_cuentas(app: AppHandle, cambios: Value) -> Value {
-    let resultado = cuentas::editar(&cambios);
-    let datos = uso::consultar(false, false);
-    actualizar_bandeja(&app, &datos);
-    let _ = app.emit("datos", &datos);
-    despertar(&app.state::<Compartido>());
-    resultado
+async fn cuentas() -> Value {
+    en_segundo_plano(cuentas::json).await
 }
 
 #[tauri::command]
-fn ordenar_cuentas(app: AppHandle, ids: Vec<String>) -> Value {
-    let resultado = cuentas::ordenar(&ids);
-    let datos = uso::consultar(false, false);
-    actualizar_bandeja(&app, &datos);
-    let _ = app.emit("datos", &datos);
-    let _ = app.emit("renovar", renovar::estado_json());
-    despertar(&app.state::<Compartido>());
-    resultado
+async fn activar_cuentas(app: AppHandle, cambios: Value) -> Value {
+    en_segundo_plano(move || {
+        let resultado = cuentas::activar(&cambios);
+        refrescar(&app, true);
+        resultado
+    })
+    .await
 }
 
 #[tauri::command]
-fn agregar_cuenta(app: AppHandle, servicio: String) -> Value {
-    let mut resultado = cuentas::agregar(&servicio);
-    if resultado.ok {
-        if let Some(id) = resultado.id.as_deref() {
-            if let Err(error) = luse_core::ping::iniciar_sesion(id, &renovar::config()) {
-                resultado.ok = false;
-                resultado.mensaje = Some(error);
+async fn editar_cuentas(app: AppHandle, cambios: Value) -> Value {
+    en_segundo_plano(move || {
+        let resultado = cuentas::editar(&cambios);
+        refrescar(&app, false);
+        resultado
+    })
+    .await
+}
+
+#[tauri::command]
+async fn ordenar_cuentas(app: AppHandle, ids: Vec<String>) -> Value {
+    en_segundo_plano(move || {
+        let resultado = cuentas::ordenar(&ids);
+        refrescar(&app, true);
+        resultado
+    })
+    .await
+}
+
+#[tauri::command]
+async fn agregar_cuenta(app: AppHandle, servicio: String) -> Value {
+    en_segundo_plano(move || {
+        let mut resultado = cuentas::agregar(&servicio);
+        if resultado.ok {
+            if let Some(id) = resultado.id.as_deref() {
+                if let Err(error) = luse_core::ping::iniciar_sesion(id, &renovar::config()) {
+                    resultado.ok = false;
+                    resultado.mensaje = Some(error);
+                }
             }
         }
-    }
-    actualizar_bandeja(&app, &uso::consultar(false, false));
-    despertar(&app.state::<Compartido>());
-    json!(resultado)
+        actualizar_bandeja(&app, &uso::consultar(false, false));
+        despertar(&app.state::<Compartido>());
+        json!(resultado)
+    })
+    .await
 }
 
 #[tauri::command]
-fn eliminar_cuenta(app: AppHandle, id: String) -> Value {
-    let resultado = cuentas::eliminar(&id);
-    let datos = uso::consultar(false, false);
-    actualizar_bandeja(&app, &datos);
-    let _ = app.emit("datos", &datos);
-    let _ = app.emit("renovar", renovar::estado_json());
-    despertar(&app.state::<Compartido>());
-    resultado
+async fn eliminar_cuenta(app: AppHandle, id: String) -> Value {
+    en_segundo_plano(move || {
+        let resultado = cuentas::eliminar(&id);
+        refrescar(&app, true);
+        resultado
+    })
+    .await
 }
 
 #[tauri::command]
 async fn usar_cuenta(app: AppHandle, id: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let resultado = cuentas::usar(&id)?;
-        let datos = uso::consultar(false, false);
-        actualizar_bandeja(&app, &datos);
-        let _ = app.emit("datos", &datos);
-        let _ = app.emit("renovar", renovar::estado_json());
-        despertar(&app.state::<Compartido>());
+        refrescar(&app, true);
         Ok(resultado)
     })
     .await
@@ -512,7 +525,7 @@ fn info(app: AppHandle) -> Value {
     let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     json!({
         "version": app.package_info().version.to_string(),
-        "nueva": app.state::<Compartido>().version_nueva.lock().unwrap().clone(),
+        "nueva": bloquear(&app.state::<Compartido>().version_nueva).clone(),
         "closeGo": closego::disponible(),
         "terminal": carpeta.is_some_and(|dir| terminal::instalada(&dir)),
     })
@@ -526,22 +539,25 @@ fn preferencias(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn guardar_preferencias(app: AppHandle, cambios: Value) -> Value {
-    let mut p = preferencias_guardadas();
-    for clave in ["libre", "circulo", "cpu", "ram", "gpu"] {
-        if let Some(valor) = cambios[clave].as_bool() {
-            p[clave] = json!(valor);
+async fn guardar_preferencias(app: AppHandle, cambios: Value) -> Value {
+    en_segundo_plano(move || {
+        let mut p = preferencias_guardadas();
+        for clave in ["libre", "circulo", "cpu", "ram", "gpu"] {
+            if let Some(valor) = cambios[clave].as_bool() {
+                p[clave] = json!(valor);
+            }
         }
-    }
-    if let Some(inicio) = cambios["inicio"].as_bool() {
-        let resultado = if inicio { app.autolaunch().enable() } else { app.autolaunch().disable() };
-        if let Err(error) = resultado {
-            errores::registrar("Iniciar con Windows", &error.to_string());
+        if let Some(inicio) = cambios["inicio"].as_bool() {
+            let resultado = if inicio { app.autolaunch().enable() } else { app.autolaunch().disable() };
+            if let Err(error) = resultado {
+                errores::registrar("Iniciar con Windows", &error.to_string());
+            }
         }
-    }
-    let _ = rutas::guardar(&rutas::preferencias(), &p);
-    actualizar_bandeja(&app, &uso::consultar(false, false));
-    preferencias(app)
+        let _ = rutas::guardar(&rutas::preferencias(), &p);
+        actualizar_bandeja(&app, &uso::consultar(false, false));
+        preferencias(app)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -628,7 +644,7 @@ fn main() {
                 if let Err(error) = handle.autolaunch().enable() {
                     errores::registrar("Iniciar con Windows", &error.to_string());
                 }
-                if let Ok(exe) = std::env::current_exe() {
+                if let Some(exe) = statusline::ejecutable() {
                     let _ = statusline::instalar(&exe);
                 }
                 let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false, "circulo": false}));

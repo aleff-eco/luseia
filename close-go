@@ -23,8 +23,18 @@ fi
 
 con_systemd() { command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; }
 activo() {
-  if con_systemd; then systemctl --user is-active -q "$UNIDAD"
-  else [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; fi
+  if con_systemd; then systemctl --user is-active -q "$UNIDAD"; else propio; fi
+}
+propio() {
+  local pid
+  pid="$(cat "$PID" 2>/dev/null)" && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  [ -r "/proc/$pid/cmdline" ] || return 0
+  tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qxF -- "$YO"
+}
+arbol() {
+  local hijo
+  echo "$1"
+  for hijo in $(pgrep -P "$1" 2>/dev/null || cat /proc/"$1"/task/*/children 2>/dev/null); do arbol "$hijo"; done
 }
 es_kde() { [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && command -v kwriteconfig6 >/dev/null; }
 ajustes_gsettings() {
@@ -75,8 +85,8 @@ en_bateria() { grep -qx Discharging /sys/class/power_supply/BAT*/status 2>/dev/n
 
 ahorrar() {
   command -v powerprofilesctl >/dev/null && grep -q power-saver <<< "$(powerprofilesctl list 2>/dev/null)" || return 0
-  mkdir -p "${PERFIL%/*}"
-  powerprofilesctl get > "$PERFIL"
+  mkdir -p "${PERFIL%/*}" || return 0
+  powerprofilesctl get > "$PERFIL" 2>/dev/null || { rm -f "$PERFIL"; return 0; }
   powerprofilesctl set power-saver || true
 }
 
@@ -129,7 +139,7 @@ case "${1:-estado}" in
     if activo; then
       avisar closego-off
       if con_systemd; then systemctl --user stop "$UNIDAD"
-      else kill -- "-$(cat "$PID")" 2>/dev/null || kill "$(cat "$PID")" 2>/dev/null || true; fi
+      else proceso="$(cat "$PID")"; kill -- "-$proceso" 2>/dev/null || kill $(arbol "$proceso") 2>/dev/null || true; fi
     fi
     rm -f "$PID"
     if [ -f "$RESPALDO" ] || [ -f "$PERFIL" ]; then "$YO" restaurar; fi

@@ -96,12 +96,27 @@ pub fn leer_como<T: serde::de::DeserializeOwned + Default>(ruta: &Path) -> T {
 }
 
 pub fn guardar<T: serde::Serialize>(ruta: &Path, datos: &T) -> std::io::Result<()> {
+    escribir(ruta, &serde_json::to_vec(datos)?)
+}
+
+pub fn escribir(ruta: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(dir) = ruta.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = ruta.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, serde_json::to_vec(datos)?)?;
-    fs::rename(&tmp, ruta)
+    let mut opciones = OpenOptions::new();
+    opciones.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opciones.mode(fs::metadata(ruta).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600));
+    }
+    let resultado = opciones.open(&tmp).and_then(|mut f| f.write_all(bytes)).and_then(|()| fs::rename(&tmp, ruta));
+    if resultado.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    resultado
 }
 
 pub fn candado(nombre: &str) -> Option<File> {

@@ -28,25 +28,37 @@ fn leer_settings() -> io::Result<Value> {
 }
 
 fn escribir_settings(cfg: &Value) -> io::Result<()> {
-    let ruta = settings();
-    if let Some(dir) = ruta.parent() {
-        fs::create_dir_all(dir)?;
+    rutas::escribir(&settings(), (serde_json::to_string_pretty(cfg)? + "\n").as_bytes())
+}
+
+pub fn ejecutable() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let cli = exe.with_file_name(if cfg!(windows) { "luse-cli.exe" } else { "luse-cli" });
+    Some(if cli.is_file() { cli } else { exe })
+}
+
+pub fn actualizar(exe: &Path) -> io::Result<()> {
+    if es_nuestro(&leer_settings()?["statusLine"]) {
+        instalar(exe)?;
     }
-    let tmp = ruta.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(cfg)? + "\n")?;
-    fs::rename(tmp, ruta)
+    Ok(())
 }
 
 pub fn instalar(exe: &Path) -> io::Result<()> {
     let mut cfg = leer_settings()?;
     let actual = cfg.get("statusLine").cloned().unwrap_or(Value::Null);
-    if es_nuestro(&actual) {
-        return Ok(());
-    }
-    rutas::guardar(&rutas::statusline_respaldo(), &json!({"statusLine": actual}))?;
     let mut cmd = comando(exe);
-    if let Some(previo) = actual["command"].as_str() {
-        cmd += &format!(" -- '{}'", previo.replace('\'', "'\\''"));
+    if es_nuestro(&actual) {
+        let previo = actual["command"].as_str().unwrap_or_default();
+        cmd += previo.split_once(" --statusline").map_or("", |(_, resto)| resto);
+        if cmd == previo {
+            return Ok(());
+        }
+    } else {
+        rutas::guardar(&rutas::statusline_respaldo(), &json!({"statusLine": actual}))?;
+        if let Some(previo) = actual["command"].as_str() {
+            cmd += &format!(" -- '{}'", previo.replace('\'', "'\\''"));
+        }
     }
     let mut nuevo = if actual.is_object() { actual } else { json!({}) };
     nuevo["type"] = json!("command");

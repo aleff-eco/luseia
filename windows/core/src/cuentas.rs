@@ -5,8 +5,6 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
-use std::process::{Command, Stdio};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cuenta {
@@ -487,14 +485,26 @@ pub fn cerrar_todas(cfg: &crate::renovar::Config) {
     let _ = fs::remove_file(rutas::cuentas());
 }
 
+fn leer_opcional(ruta: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match fs::read(ruta) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn leer_objeto(ruta: &Path) -> std::io::Result<Option<Value>> {
+    let Some(bytes) = leer_opcional(ruta)? else { return Ok(None) };
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .filter(Value::is_object)
+        .map(Some)
+        .ok_or_else(|| std::io::Error::other(format!("{} no es un JSON válido", ruta.display())))
+}
+
 fn escribir_opcional(ruta: &Path, contenido: Option<&[u8]>) -> std::io::Result<()> {
     if let Some(contenido) = contenido {
-        if let Some(dir) = ruta.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = ruta.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, contenido)?;
-        fs::rename(tmp, ruta)
+        rutas::escribir(ruta, contenido)
     } else {
         match fs::remove_file(ruta) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -504,10 +514,12 @@ fn escribir_opcional(ruta: &Path, contenido: Option<&[u8]>) -> std::io::Result<(
 }
 
 fn intercambiar_archivos(a: &Path, b: &Path) -> std::io::Result<()> {
-    let va = fs::read(a).ok();
-    let vb = fs::read(b).ok();
+    let va = leer_opcional(a)?;
+    let vb = leer_opcional(b)?;
     escribir_opcional(a, vb.as_deref())?;
-    escribir_opcional(b, va.as_deref())
+    escribir_opcional(b, va.as_deref()).inspect_err(|_| {
+        let _ = escribir_opcional(a, va.as_deref());
+    })
 }
 
 fn ruta_identidad_claude(cuenta: &Cuenta) -> PathBuf {
@@ -533,21 +545,42 @@ fn alinear_identidad(cuenta: &Cuenta) {
 }
 
 fn intercambiar_oauth(a: &Path, b: &Path) -> std::io::Result<()> {
-    let mut va = rutas::leer(a).unwrap_or_else(|| json!({}));
-    let mut vb = rutas::leer(b).unwrap_or_else(|| json!({}));
-    let oa = va.as_object_mut().and_then(|o| o.remove("oauthAccount"));
-    let ob = vb.as_object_mut().and_then(|o| o.remove("oauthAccount"));
-    if let Some(oauth) = ob {
-        va.as_object_mut().unwrap().insert("oauthAccount".into(), oauth);
+    let previo_a = leer_objeto(a)?;
+    let previo_b = leer_objeto(b)?;
+    let mut va = previo_a.clone().unwrap_or_else(|| json!({}));
+    let mut vb = previo_b.clone().unwrap_or_else(|| json!({}));
+    let (Some(oa), Some(ob)) = (va.as_object_mut(), vb.as_object_mut()) else { return Ok(()) };
+    let (cuenta_a, cuenta_b) = (oa.remove("oauthAccount"), ob.remove("oauthAccount"));
+    if let Some(oauth) = cuenta_b {
+        oa.insert("oauthAccount".into(), oauth);
     }
-    if let Some(oauth) = oa {
-        vb.as_object_mut().unwrap().insert("oauthAccount".into(), oauth);
+    if let Some(oauth) = cuenta_a {
+        ob.insert("oauthAccount".into(), oauth);
     }
-    if a.exists() || va.as_object().is_some_and(|o| !o.is_empty()) {
-        rutas::guardar(a, &va)?;
-    }
-    if b.exists() || vb.as_object().is_some_and(|o| !o.is_empty()) {
-        rutas::guardar(b, &vb)?;
+    let escribir = |ruta: &Path, previo: &Option<Value>, nuevo: &Value| -> std::io::Result<bool> {
+        if previo.is_none() && nuevo.as_object().is_some_and(|o| o.is_empty()) {
+            return Ok(false);
+        }
+        rutas::guardar(ruta, nuevo).map(|()| true)
+    };
+    let escrito_a = escribir(a, &previo_a, &va)?;
+    escribir(b, &previo_b, &vb).map(|_| ()).inspect_err(|_| {
+        if escrito_a {
+            let _ = match &previo_a {
+                Some(previo) => rutas::guardar(a, previo),
+                None => fs::remove_file(a),
+            };
+        }
+    })
+}
+
+fn intercambiar_credenciales(a: &Cuenta, b: &Cuenta) -> std::io::Result<()> {
+    intercambiar_archivos(&credenciales(a), &credenciales(b))?;
+    if a.servicio == "Claude" {
+        if let Err(error) = intercambiar_oauth(&ruta_identidad_claude(a), &ruta_identidad_claude(b)) {
+            let _ = intercambiar_archivos(&credenciales(a), &credenciales(b));
+            return Err(error);
+        }
     }
     Ok(())
 }
@@ -556,79 +589,31 @@ fn promover_a_predeterminada(cuentas: &mut [Cuenta], posicion: usize, dir: PathB
     let cuenta = cuentas[posicion].clone();
     let mut destino = cuenta.clone();
     destino.dir = dir.clone();
-    intercambiar_archivos(&credenciales(&destino), &credenciales(&cuenta))?;
-    if cuenta.servicio == "Claude" {
-        intercambiar_oauth(&ruta_identidad_claude(&destino), &ruta_identidad_claude(&cuenta))?;
-    }
+    intercambiar_credenciales(&destino, &cuenta)?;
     cuentas[posicion].dir = dir;
     cuentas[posicion].creada = false;
     Ok(())
 }
 
-#[cfg(windows)]
 fn procesos_en_ejecucion(servicio: &str) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-    use std::os::windows::process::CommandExt;
-    let buscado = format!("{}.exe", servicio.to_ascii_lowercase());
-    let mut encontrado = false;
-    unsafe {
-        let foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if foto != INVALID_HANDLE_VALUE {
-            let mut entrada: PROCESSENTRY32W = std::mem::zeroed();
-            entrada.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            let mut hay = Process32FirstW(foto, &mut entrada) != 0;
-            while hay {
-                let largo = entrada.szExeFile.iter().position(|c| *c == 0).unwrap_or(entrada.szExeFile.len());
-                if String::from_utf16_lossy(&entrada.szExeFile[..largo]).eq_ignore_ascii_case(&buscado) && !de_claude_desktop(entrada.th32ProcessID) {
-                    encontrado = true;
-                    break;
-                }
-                hay = Process32NextW(foto, &mut entrada) != 0;
-            }
-            CloseHandle(foto);
-        }
-    }
-    if encontrado {
-        return true;
-    }
-    let paquete = if servicio == "Claude" { "@anthropic-ai[\\\\/]claude-code" } else { "@openai[\\\\/]codex" };
-    let filtro = format!("$s='{paquete}'; @(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -ieq 'node.exe' -and $_.CommandLine -match $s }}).Count");
-    Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &filtro])
-        .stdin(Stdio::null())
-        .creation_flags(0x0800_0000)
-        .output()
-        .ok()
-        .and_then(|salida| String::from_utf8(salida.stdout).ok())
-        .and_then(|texto| texto.trim().parse::<u32>().ok())
-        .is_some_and(|cuenta| cuenta > 0)
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let Ok(mut sistema) = System::new() else { return true };
+    let datos = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always).with_cmd(UpdateKind::Always);
+    sistema.refresh_processes_specifics(ProcessesToUpdate::All, true, datos);
+    let base = servicio.to_ascii_lowercase();
+    sistema.processes().values().any(|proceso| {
+        let nombre = proceso.name().to_string_lossy().to_ascii_lowercase();
+        let nombre = nombre.strip_suffix(".exe").unwrap_or(&nombre);
+        let ruta = proceso.exe().map(|r| r.to_string_lossy().to_ascii_lowercase().replace('\\', "/")).unwrap_or_default();
+        let linea = proceso.cmd().iter().map(|a| a.to_string_lossy().replace('\\', "/")).collect::<Vec<_>>().join(" ");
+        es_cli(&base, nombre, &ruta, &linea)
+    })
 }
 
-#[cfg(windows)]
-fn de_claude_desktop(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-    let mut ruta = [0u16; 1024];
-    let mut largo = ruta.len() as u32;
-    let leida = unsafe {
-        let proceso = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if proceso.is_null() {
-            return false;
-        }
-        let leida = QueryFullProcessImageNameW(proceso, PROCESS_NAME_WIN32, ruta.as_mut_ptr(), &mut largo) != 0;
-        CloseHandle(proceso);
-        leida
-    };
-    let ruta = String::from_utf16_lossy(&ruta[..largo as usize]).to_ascii_lowercase();
-    leida && ["\\anthropicclaude\\", "\\windowsapps\\claude_", "\\claude\\claude-code\\"].iter().any(|parte| ruta.contains(parte))
-}
-
-#[cfg(not(windows))]
-fn procesos_en_ejecucion(_servicio: &str) -> bool {
-    false
+fn es_cli(base: &str, nombre: &str, ruta: &str, linea: &str) -> bool {
+    let paquete = if base == "claude" { "@anthropic-ai/claude-code" } else { "@openai/codex" };
+    let escritorio = ["/anthropicclaude/", "/windowsapps/claude_", "/claude/claude-code/", "/claude.app/"];
+    (nombre == base && !escritorio.iter().any(|parte| ruta.contains(parte))) || (nombre == "node" && linea.contains(paquete))
 }
 
 pub fn usar(id: &str) -> Result<Value, String> {
@@ -646,10 +631,7 @@ pub fn usar(id: &str) -> Result<Value, String> {
     if let Some(posicion_predeterminada) = posicion_predeterminada {
         let predeterminada = cuentas[posicion_predeterminada].clone();
         alinear_identidad(&predeterminada);
-        intercambiar_archivos(&credenciales(&predeterminada), &credenciales(&cuenta)).map_err(|e| e.to_string())?;
-        if cuenta.servicio == "Claude" {
-            intercambiar_oauth(&ruta_identidad_claude(&predeterminada), &ruta_identidad_claude(&cuenta)).map_err(|e| e.to_string())?;
-        }
+        intercambiar_credenciales(&predeterminada, &cuenta).map_err(|e| e.to_string())?;
         intercambiar_configuracion(&mut cuentas, posicion, posicion_predeterminada);
         intercambiar_clave(&rutas::renovar(), "cuentas", &cuenta.id, &predeterminada.id);
         intercambiar_clave(&rutas::estado(), "cuentas", &cuenta.id, &predeterminada.id);
@@ -694,6 +676,16 @@ pub fn titulo(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn distingue_cli_de_claude_desktop() {
+        assert!(super::es_cli("claude", "claude", "/home/a/.local/bin/claude", ""));
+        assert!(!super::es_cli("claude", "claude", "c:/users/a/appdata/local/anthropicclaude/app-1/claude.exe", ""));
+        assert!(!super::es_cli("claude", "claude", "/applications/claude.app/contents/macos/claude", ""));
+        assert!(super::es_cli("claude", "node", "", "node C:/npm/node_modules/@anthropic-ai/claude-code/cli.js"));
+        assert!(super::es_cli("codex", "node", "", "node /usr/lib/node_modules/@openai/codex/bin/codex.js"));
+        assert!(!super::es_cli("codex", "node", "", "node server.js"));
+    }
+
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -836,19 +828,45 @@ mod tests {
     }
 
     #[test]
-    fn agrega_y_elimina_en_lista() {
-        let mut cuentas = vec![candidata("Claude", PathBuf::from(".claude"), None)];
-        cuentas.push(Cuenta {
-            id: "Claude-2".into(),
-            servicio: "Claude".into(),
-            dir: PathBuf::from(".claude-2"),
-            activa: true,
-            alias: None,
-            barra: true,
-            creada: true,
-        });
-        assert_eq!(cuentas.len(), 2);
-        cuentas.retain(|cuenta| cuenta.id != "Claude-2");
-        assert_eq!(cuentas.iter().map(|cuenta| cuenta.id.as_str()).collect::<Vec<_>>(), vec!["Claude"]);
+    fn mueve_archivo_si_el_otro_no_existe() {
+        let dir = temporal("mover");
+        let a = dir.join("a.json");
+        let b = dir.join("b.json");
+        fs::write(&a, "a").unwrap();
+        intercambiar_archivos(&a, &b).unwrap();
+        assert!(!a.exists());
+        assert_eq!(fs::read_to_string(&b).unwrap(), "a");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn no_toca_identidad_si_el_json_es_invalido() {
+        let dir = temporal("oauth-invalido");
+        let a = dir.join("a.json");
+        let b = dir.join("b.json");
+        fs::write(&a, "{roto").unwrap();
+        escribir(&b, &json!({"oauthAccount": {"emailAddress": "b@x"}, "tema": 1}));
+        assert!(intercambiar_oauth(&a, &b).is_err());
+        assert_eq!(fs::read_to_string(&a).unwrap(), "{roto");
+        assert_eq!(rutas::leer(&b).unwrap()["oauthAccount"]["emailAddress"], "b@x");
+        fs::write(&a, "null").unwrap();
+        assert!(intercambiar_oauth(&a, &b).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credenciales_quedan_privadas() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temporal("permisos");
+        let a = dir.join(".credentials.json");
+        let b = dir.join("otra.json");
+        fs::write(&b, "b").unwrap();
+        intercambiar_archivos(&a, &b).unwrap();
+        assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::set_permissions(&a, fs::Permissions::from_mode(0o640)).unwrap();
+        rutas::escribir(&a, b"c").unwrap();
+        assert_eq!(fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o640);
+        let _ = fs::remove_dir_all(dir);
     }
 }

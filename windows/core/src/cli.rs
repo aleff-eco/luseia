@@ -64,11 +64,15 @@ pub fn ejecutar(args: &[String]) -> Option<i32> {
     }
     let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     if tiene("--instalar-cli") {
+        tarea::limpiar();
+        if let Some(exe) = statusline::ejecutable() {
+            let _ = statusline::actualizar(&exe);
+        }
         return Some(if carpeta.is_some_and(|dir| terminal::instalar(&dir)) { 0 } else { 1 });
     }
     if tiene("--desinstalar") {
         closego::desactivar();
-        tarea::armar(None);
+        tarea::limpiar();
         let _ = statusline::desinstalar();
         if let Some(dir) = carpeta {
             terminal::desinstalar(&dir);

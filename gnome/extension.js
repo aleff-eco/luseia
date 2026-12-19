@@ -530,6 +530,9 @@ class UsageIndicator extends PanelMenu.Button {
         this._renovarTimeoutId = 0;
         this._resetTimeoutId = 0;
         this._loginTimeoutId = 0;
+        this._agregarTimeoutId = 0;
+        this._savingPreferences = false;
+        this._savePending = false;
         this._cuentas = {};
         this._avisos = {};
         this._errores = [];
@@ -657,6 +660,10 @@ class UsageIndicator extends PanelMenu.Button {
     }
 
     _savePreferences() {
+        if (this._savingPreferences) {
+            this._savePending = true;
+            return;
+        }
         try {
             try {
                 this._configDirectory.make_directory_with_parents(null);
@@ -671,6 +678,7 @@ class UsageIndicator extends PanelMenu.Button {
                 erroresVistos: this._erroresVistos,
                 ...this._metrics,
             }, null, 2)}\n`;
+            this._savingPreferences = true;
             this._configFile.replace_contents_bytes_async(
                 new GLib.Bytes(new TextEncoder().encode(contents)),
                 null,
@@ -683,10 +691,17 @@ class UsageIndicator extends PanelMenu.Button {
                     } catch (error) {
                         if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                             console.error(`${T.cabecera}: ${error.message}`);
+                    } finally {
+                        this._savingPreferences = false;
+                        if (this._savePending && !this._stopped) {
+                            this._savePending = false;
+                            this._savePreferences();
+                        }
                     }
                 }
             );
         } catch (error) {
+            this._savingPreferences = false;
             console.error(`${T.cabecera}: ${error.message}`);
         }
     }
@@ -766,18 +781,41 @@ class UsageIndicator extends PanelMenu.Button {
         if (this._services[id])
             return this._services[id];
         const gicon = icono(`${servicio.toLowerCase()}-symbolic`);
+        const signals = this._signals.length;
+        const bars = this._bars.length;
         const panel = this._createPanelService(gicon);
         this._panelBox.add_child(panel.box);
         this._services[id] = {
             panel,
             menu: this._createServiceMenu(id, gicon),
             login: this._createLoginRow(id, gicon),
+            signals: this._signals.slice(signals),
+            bars: this._bars.slice(bars),
         };
         if (this._settingsOpen) {
             this._services[id].menu.item.visible = false;
             this._services[id].login.item.visible = false;
         }
         return this._services[id];
+    }
+
+    _pruneServices() {
+        for (const [id, service] of Object.entries(this._services)) {
+            if (id in this._cuentas || id in this._data)
+                continue;
+            for (const [object, signalId] of service.signals) {
+                try {
+                    object.disconnect(signalId);
+                } catch (_error) {
+                }
+            }
+            this._signals = this._signals.filter(signal => !service.signals.includes(signal));
+            this._bars = this._bars.filter(bar => !service.bars.includes(bar));
+            service.panel.box.destroy();
+            service.menu.item.destroy();
+            service.login.item.destroy();
+            delete this._services[id];
+        }
     }
 
     _createPanelService(gicon) {
@@ -1118,6 +1156,7 @@ class UsageIndicator extends PanelMenu.Button {
         this._cuentas = data && typeof data === 'object' ? data : {};
         for (const [id, info] of Object.entries(this._cuentas))
             this._ensureService(id, info.servicio ?? id);
+        this._pruneServices();
         if (Object.entries(this._cuentas).some(([name, info]) => info.sesion && info.activa !== false && !this._serviceOrder.includes(name)))
             this.refresh(true);
         this._syncServiceActors();
@@ -1345,13 +1384,13 @@ class UsageIndicator extends PanelMenu.Button {
             });
             if (bandera === '--agregar-cuenta') {
                 let veces = 0;
-                if (this._loginTimeoutId)
-                    GLib.Source.remove(this._loginTimeoutId);
-                this._loginTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
+                if (this._agregarTimeoutId)
+                    GLib.Source.remove(this._agregarTimeoutId);
+                this._agregarTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
                     this._loadCuentas();
                     if (++veces < 20)
                         return GLib.SOURCE_CONTINUE;
-                    this._loginTimeoutId = 0;
+                    this._agregarTimeoutId = 0;
                     return GLib.SOURCE_REMOVE;
                 });
             }
@@ -2406,6 +2445,7 @@ class UsageIndicator extends PanelMenu.Button {
         }
         this._data = nextData;
         this._serviceOrder = serviceOrder;
+        this._pruneServices();
     }
 
     _panelVacio() {
@@ -2728,6 +2768,10 @@ class UsageIndicator extends PanelMenu.Button {
         if (this._loginTimeoutId) {
             GLib.Source.remove(this._loginTimeoutId);
             this._loginTimeoutId = 0;
+        }
+        if (this._agregarTimeoutId) {
+            GLib.Source.remove(this._agregarTimeoutId);
+            this._agregarTimeoutId = 0;
         }
         if (this._pruebaTimeoutId) {
             GLib.Source.remove(this._pruebaTimeoutId);
