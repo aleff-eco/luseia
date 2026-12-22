@@ -1,4 +1,4 @@
-use crate::{avisos, closego, cuentas, errores, ping, rutas, statusline, tarea, uso};
+use crate::{avisos, closego, cuentas, errores, ping, rutas, statusline, uso};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -18,7 +18,6 @@ pub struct Config {
     pub hasta: u32,
     pub dias: Vec<u32>,
     pub rutas: BTreeMap<String, String>,
-    pub despertar: bool,
 }
 
 impl Default for Config {
@@ -31,7 +30,6 @@ impl Default for Config {
             hasta: 24,
             dias: vec![0, 1, 2, 3, 4],
             rutas: BTreeMap::new(),
-            despertar: false,
         }
     }
 }
@@ -105,9 +103,6 @@ pub fn validar(cambios: &Value, cfg: &Config) -> Config {
     let mut nuevo = cfg.clone();
     if let Some(activo) = cambios.get("activo").and_then(Value::as_bool) {
         nuevo.activo = activo;
-    }
-    if let Some(despertar) = cambios.get("despertar").and_then(Value::as_bool) {
-        nuevo.despertar = despertar;
     }
     if let Some(cuentas) = cambios.get("cuentas").and_then(Value::as_object) {
         nuevo.elegidas = true;
@@ -234,7 +229,6 @@ pub fn tick() -> Option<f64> {
     }
     estado.proximo = proximos.into_iter().reduce(f64::min);
     let _ = rutas::guardar(&rutas::estado(), &estado);
-    tarea::armar(estado.proximo.filter(|_| cfg.despertar));
     estado.proximo
 }
 
@@ -257,7 +251,6 @@ pub fn estado_json() -> Value {
         "desde": cfg.desde,
         "hasta": cfg.hasta,
         "dias": cfg.dias,
-        "despertar": cfg.despertar,
         "disponibles": cuentas::lista().into_iter().filter(|cuenta| cuenta.activa && cuentas::sesion_iniciada(cuenta)).map(|cuenta| cuenta.id).collect::<Vec<_>>(),
         "proximo": if cfg.activo { estado.proximo } else { None },
         "vista": vista,
@@ -269,8 +262,7 @@ pub fn restablecer() -> Value {
     let previo = config();
     closego::desactivar();
     cuentas::cerrar_todas(&previo);
-    tarea::armar(None);
-    for ruta in [rutas::estado(), rutas::uso(), rutas::local(), rutas::cache().join("tarea.json")] {
+    for ruta in [rutas::estado(), rutas::uso(), rutas::local()] {
         let _ = std::fs::remove_file(ruta);
     }
     let _ = std::fs::remove_dir_all(rutas::ping());
@@ -278,7 +270,7 @@ pub fn restablecer() -> Value {
     let _ = std::fs::remove_file(rutas::avisos());
     let _ = std::fs::remove_file(rutas::avisos_estado());
     let _ = rutas::guardar(&rutas::renovar(), &Config { rutas: previo.rutas, ..Config::default() });
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(exe) = statusline::ejecutable() {
         let _ = statusline::instalar(&exe);
     }
     estado_json()
@@ -294,9 +286,6 @@ pub fn cambiar(cambios: &Value) -> Value {
     let _ = rutas::guardar(&rutas::renovar(), &cfg);
     if previo.activo != cfg.activo {
         avisos::estado_fresh(&cfg, cfg.activo);
-    }
-    if !cfg.activo || !cfg.despertar {
-        tarea::armar(None);
     }
     estado_json()
 }

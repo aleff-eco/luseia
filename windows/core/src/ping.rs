@@ -63,18 +63,22 @@ fn entorno_cuenta(cmd: &mut Command, cuenta: &cuentas::Cuenta) {
 }
 
 #[cfg(windows)]
-pub fn iniciar_sesion(id: &str, cfg: &Config) -> Result<(), String> {
+fn powershell_visible(guion: &str, cuenta: Option<&cuentas::Cuenta>) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoLogo", "-NoExit", "-Command", guion]);
+    if let Some(cuenta) = cuenta {
+        entorno_cuenta(&mut cmd, cuenta);
+    }
+    cmd.creation_flags(0x0000_0010).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+pub fn iniciar_sesion(id: &str, cfg: &Config) -> Result<(), String> {
     let cuenta = cuentas::buscar(id).ok_or("cuenta")?;
     let _ = binario(&cuenta.servicio, cfg).ok_or("cli")?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().replace('\'', "''");
-    let id = id.replace('\'', "''");
-    Command::new("cmd")
-        .raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -Command \"& '{exe}' --login '{id}'\""))
-        .creation_flags(0x0800_0000)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    powershell_visible(&format!("& {} --login {}", literal(&exe.to_string_lossy()), literal(id)), None)
 }
 
 #[cfg(not(windows))]
@@ -106,10 +110,11 @@ pub fn abrir_terminal(id: &str, cfg: &Config) -> Result<(), String> {
 }
 
 fn guion_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str) -> String {
+    let titulo = titulo.replace('"', "");
     format!(
         "{}; $Host.UI.RawUI.WindowTitle = {}; Write-Host {}; & {}",
         entorno_powershell(cuenta, ruta),
-        literal(titulo),
+        literal(&titulo),
         literal(&format!("{titulo} · {}", cuenta.dir.to_string_lossy())),
         literal(&ruta.to_string_lossy())
     )
@@ -117,14 +122,7 @@ fn guion_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str
 
 #[cfg(windows)]
 fn lanzar_terminal(cuenta: &cuentas::Cuenta, guion: &str) -> Result<(), String> {
-    use base64::Engine;
-    use std::os::windows::process::CommandExt;
-    let bytes: Vec<u8> = guion.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let codificado = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let mut cmd = Command::new("cmd");
-    cmd.raw_arg(format!("/C start \"\" powershell -NoLogo -NoExit -EncodedCommand {codificado}"));
-    entorno_cuenta(&mut cmd, cuenta);
-    cmd.creation_flags(0x0800_0000).spawn().map(|_| ()).map_err(|e| e.to_string())
+    powershell_visible(guion, Some(cuenta))
 }
 
 #[cfg(not(windows))]
@@ -148,13 +146,6 @@ pub fn binario(nombre: &str, cfg: &Config) -> Option<PathBuf> {
 pub fn login(id: &str, cfg: &Config) -> Result<i32, String> {
     let cuenta = cuentas::buscar(id).ok_or_else(|| "cuenta no encontrada".to_string())?;
     let ruta = binario(&cuenta.servicio, cfg).ok_or_else(|| "cli".to_string())?;
-    #[cfg(windows)]
-    let mut cmd = {
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(&ruta);
-        cmd
-    };
-    #[cfg(not(windows))]
     let mut cmd = Command::new(&ruta);
     entorno_cuenta(&mut cmd, &cuenta);
     if cuenta.servicio == "Claude" {
@@ -167,15 +158,12 @@ pub fn login(id: &str, cfg: &Config) -> Result<i32, String> {
 
 pub fn cerrar_sesion(cuenta: &cuentas::Cuenta, cfg: &Config) {
     let Some(ruta) = binario(&cuenta.servicio, cfg) else { return };
-    #[cfg(windows)]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(&ruta).creation_flags(0x0800_0000);
-        cmd
-    };
-    #[cfg(not(windows))]
     let mut cmd = Command::new(&ruta);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     entorno_cuenta(&mut cmd, cuenta);
     if cuenta.servicio == "Claude" {
         cmd.args(["auth", "logout"]);

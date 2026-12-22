@@ -16,6 +16,10 @@ PlasmoidItem {
     property bool ajustes: false
     property bool info: false
     property bool closeGoDisponible: true
+    property bool closeGoOcupado: false
+    property int closeGoRevision: 0
+    property int peticion: 0
+    property var pendientes: ({})
     property var renovar: ({})
     property var propio: ({})
     property var cuentas: ({})
@@ -45,7 +49,11 @@ PlasmoidItem {
 
     function t(es, en) { return root.es ? es : en }
 
-    function valor(v) { return v === null || v === undefined ? null : (libre ? 100 - v : v) }
+    function valor(v) {
+        if (typeof v !== "number" || !isFinite(v)) return null
+        const x = Math.max(0, Math.min(100, v))
+        return libre ? 100 - x : x
+    }
     function pct(v) { const x = valor(v); return x === null ? "–" : Math.round(x) + "%" }
     function tono(v) {
         if (v === null || v === undefined) return Kirigami.Theme.disabledTextColor
@@ -60,7 +68,7 @@ PlasmoidItem {
         return (d > 0 ? d + " d " + h + " h" : h > 0 ? h + " h " + m % 60 + " min" : m + " min") + " · " + hora
     }
     function vencida(d) {
-        return (d.codigo === 401 || d.codigo === 403) && (!d.actualizado || (d.fallo || 0) > d.actualizado)
+        return (d.codigo === 401 || d.codigo === 403) && !(d.actualizado > (d.fallo || 0))
     }
     function hace(d) {
         if (vencida(d)) return t("Sesión vencida", "Session expired")
@@ -69,16 +77,36 @@ PlasmoidItem {
         const m = Math.round((ahora - d.actualizado) / 60)
         return m < 1 ? t("Ahora", "Now") : t("Hace " + m + " min", m + " min ago")
     }
+    function lanzar(programa, args, extra) {
+        const fuente = "$HOME/.local/bin/" + programa + " " + args + " --t" + Date.now() + "-" + (++peticion)
+        pendientes[fuente] = Object.assign({ tipo: (programa === "close-go" ? "close-go " : "") + args.split(" ")[0], revision: closeGoRevision }, extra || {})
+        exe.connectSource(fuente)
+    }
     function actualizar(forzar) {
         cargando = true
-        exe.connectSource("$HOME/.local/bin/luse --json" + (forzar ? " --forzar" : "") + " --t" + Date.now())
-        exe.connectSource("$HOME/.local/bin/close-go estado --t" + Date.now())
+        lanzar("luse", "--json" + (forzar ? " --forzar" : ""))
+        if (!closeGoOcupado) lanzar("close-go", "estado")
     }
     function ai(args) {
-        exe.connectSource("$HOME/.local/bin/luse " + args + " --t" + Date.now())
+        lanzar("luse", args)
+    }
+    function sh(v) {
+        return "'" + String(v).replace(/'/g, "'\\''") + "'"
     }
     function json(cambios) {
-        return "'" + JSON.stringify(cambios).replace(/'/g, "'\\''") + "'"
+        return sh(JSON.stringify(cambios))
+    }
+    function fallo(p, data, mostrar) {
+        const mensaje = (data["stderr"] || "").trim().split("\n").pop() || p.tipo + " (" + data["exit code"] + ")"
+        console.warn("LUSE " + p.tipo + ": " + mensaje)
+        if (mostrar) { errorSesion = mensaje; limpiarError.restart() }
+    }
+    function leer(p, data, mostrar) {
+        let r
+        try { r = JSON.parse(data["stdout"]) } catch (e) {}
+        if (r !== undefined && (data["exit code"] === 0 || (r && r.ok === false))) return r
+        fallo(p, data, mostrar)
+        return undefined
     }
     function editarCuenta(id, cambios) {
         const todo = {}
@@ -124,12 +152,17 @@ PlasmoidItem {
         Plasmoid.configuration.verRam = true
         Plasmoid.configuration.verGpu = true
         closeGo = false
+        closeGoRevision++
         propio = ({})
         ai("--restablecer")
     }
     function cambiarCloseGo(activar) {
+        if (closeGoOcupado) return
+        const anterior = closeGo
         closeGo = activar
-        exe.connectSource("$HOME/.local/bin/close-go " + (activar ? "on" : "off") + " --t" + Date.now())
+        closeGoOcupado = true
+        closeGoRevision++
+        lanzar("close-go", activar ? "on" : "off", { anterior: anterior })
     }
 
     preferredRepresentation: compactRepresentation
@@ -142,60 +175,79 @@ PlasmoidItem {
         id: exe
         engine: "executable"
         onNewData: (source, data) => {
-            if (/--(borrar-)?errores/.test(source)) {
-                try { root.errores = JSON.parse(data["stdout"]) || [] } catch (e) {}
+            const p = root.pendientes[source]
+            delete root.pendientes[source]
+            disconnectSource(source)
+            if (!p) return
+            const tipo = p.tipo
+            const salida = (data["stdout"] || "").trim()
+            let r
+            if (tipo === "--errores" || tipo === "--borrar-errores") {
+                r = root.leer(p, data)
+                if (r !== undefined) root.errores = r || []
                 if (root.info) Plasmoid.configuration.erroresVistos = root.ultimoError
-            } else if (source.indexOf("close-go soporte") >= 0) {
-                root.closeGoDisponible = (data["stdout"] || "").trim() !== "sin-tapa"
-            } else if (source.indexOf("close-go") >= 0) {
-                root.closeGo = (data["stdout"] || "").trim() === "activo"
-            } else if (source.indexOf("--cuentas") >= 0) {
-                try {
-                    root.cuentas = JSON.parse(data["stdout"])
-                    if (Object.keys(root.cuentas).some(n => root.cuentas[n].sesion && root.servicios.indexOf(n) < 0)) root.actualizar(true)
-                } catch (e) {}
-            } else if (source.indexOf("--avisos-probar") >= 0) {
-                try { root.prueba = JSON.parse(data["stdout"]).ok ? root.t("Enviado", "Sent") : root.t("No se pudo enviar", "Could not send") } catch (e) {}
+            } else if (tipo === "close-go soporte") {
+                if (data["exit code"] === 0) root.closeGoDisponible = salida !== "sin-tapa"
+                else root.fallo(p, data)
+            } else if (tipo === "close-go estado") {
+                if (data["exit code"] !== 0 || (salida !== "activo" && salida !== "inactivo")) root.fallo(p, data)
+                else if (p.revision === root.closeGoRevision && !root.closeGoOcupado) root.closeGo = salida === "activo"
+            } else if (tipo === "close-go on" || tipo === "close-go off") {
+                root.closeGoOcupado = false
+                if (p.revision !== root.closeGoRevision) return
+                if (data["exit code"] === 0) root.closeGo = salida === "activo"
+                else { root.closeGo = p.anterior; root.fallo(p, data, true) }
+            } else if (tipo === "--cuentas") {
+                r = root.leer(p, data)
+                if (r && typeof r === "object") {
+                    root.cuentas = r
+                    if (Object.keys(r).some(n => r[n].sesion && root.servicios.indexOf(n) < 0)) root.actualizar(true)
+                }
+            } else if (tipo === "--avisos-probar") {
+                r = root.leer(p, data)
+                root.prueba = r && r.ok ? root.t("Enviado", "Sent") : root.t("No se pudo enviar", "Could not send")
                 limpiarPrueba.restart()
-            } else if (source.indexOf("--avisos") >= 0) {
-                try { root.avisos = JSON.parse(data["stdout"]) } catch (e) {}
-            } else if (source.indexOf("-cuenta") >= 0) {
-                try {
-                    const r = JSON.parse(data["stdout"])
+            } else if (tipo === "--avisos-estado" || tipo === "--avisos-config") {
+                r = root.leer(p, data)
+                if (r) root.avisos = r
+            } else if (["--agregar-cuenta", "--eliminar-cuenta", "--usar-cuenta", "--activar-cuentas", "--editar-cuentas", "--ordenar-cuentas"].indexOf(tipo) >= 0) {
+                r = root.leer(p, data, true)
+                if (r) {
                     if (r.ok === false && r.mensaje) { root.errorSesion = r.mensaje; limpiarError.restart() }
                     if (r.ok === undefined) root.cuentas = r
                     else if (r.cuentas) root.cuentas = r.cuentas
-                } catch (e) {}
-                if (source.indexOf("--agregar-cuenta") >= 0) revisarCuentas.restart()
+                }
+                if (tipo === "--agregar-cuenta") revisarCuentas.restart()
                 root.ai("--cuentas")
-                root.actualizar(!/--(editar|ordenar)-cuentas/.test(source))
+                root.actualizar(tipo !== "--editar-cuentas" && tipo !== "--ordenar-cuentas")
                 root.ai("--renovar-estado")
-            } else if (source.indexOf("--iniciar-sesion") >= 0) {
-                try {
-                    const r = JSON.parse(data["stdout"])
+            } else if (tipo === "--iniciar-sesion") {
+                r = root.leer(p, data, true)
+                if (r) {
                     root.errorSesion = r.ok ? "" : (r.mensaje || "")
                     if (!r.ok) limpiarError.restart()
-                } catch (e) {}
+                }
                 revisarCuentas.restart()
-            } else if (source.indexOf("--abrir-terminal") >= 0) {
-                try {
-                    const r = JSON.parse(data["stdout"])
-                    if (!r.ok) { root.errorSesion = r.mensaje || ""; limpiarError.restart() }
-                } catch (e) {}
-            } else if (source.indexOf("--restablecer") >= 0) {
-                try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
+            } else if (tipo === "--abrir-terminal") {
+                r = root.leer(p, data, true)
+                if (r && !r.ok) { root.errorSesion = r.mensaje || ""; limpiarError.restart() }
+            } else if (tipo === "--restablecer") {
+                r = root.leer(p, data, true)
+                if (r) root.renovar = r
                 root.actualizar(true)
                 root.ai("--recursos")
                 root.ai("--avisos-estado")
-            } else if (source.indexOf("--recursos") >= 0) {
-                try { root.propio = JSON.parse(data["stdout"]) } catch (e) {}
-            } else if (source.indexOf("--renovar") >= 0) {
-                try { root.renovar = JSON.parse(data["stdout"]) } catch (e) {}
-            } else {
-                try { root.datos = JSON.parse(data["stdout"]) } catch (e) {}
+            } else if (tipo === "--recursos") {
+                r = root.leer(p, data)
+                if (r) root.propio = r
+            } else if (tipo === "--renovar-estado" || tipo === "--renovar-config") {
+                r = root.leer(p, data)
+                if (r) root.renovar = r
+            } else if (tipo === "--json") {
+                r = root.leer(p, data)
+                if (r && typeof r === "object") root.datos = r
                 root.cargando = false
             }
-            disconnectSource(source)
         }
     }
 
@@ -248,7 +300,7 @@ PlasmoidItem {
     }
     onExpandedChanged: if (!root.expanded) { ajustes = false; info = false }
     onInfoChanged: if (info) { ai("--errores"); Plasmoid.configuration.erroresVistos = ultimoError }
-    Component.onCompleted: { exe.connectSource("$HOME/.local/bin/close-go soporte --t" + Date.now()); ai("--errores") }
+    Component.onCompleted: { lanzar("close-go", "soporte"); ai("--errores") }
 
     component Logo: Kirigami.Icon {
         required property string servicio
@@ -681,7 +733,7 @@ PlasmoidItem {
                                     readonly property bool cli: (root.cuentas[tarjeta.modelData] || {}).cli !== false
                                     visible: root.vencida(tarjeta.d)
                                     text: cli ? root.t("Iniciar sesión", "Sign in") : root.t("Instalar", "Install")
-                                    onClicked: cli ? root.ai("--iniciar-sesion " + tarjeta.modelData) : Qt.openUrlExternally(root.instalar[tarjeta.d.servicio])
+                                    onClicked: cli ? root.ai("--iniciar-sesion " + root.sh(tarjeta.modelData)) : Qt.openUrlExternally(root.instalar[tarjeta.d.servicio])
                                 }
                                 PlasmaComponents.Label {
                                     text: root.pct(tarjeta.d.sesion)
@@ -776,7 +828,7 @@ PlasmoidItem {
                             PlasmaComponents.Button {
                                 text: acceso.cli ? root.t("Iniciar sesión", "Sign in") : root.t("Instalar", "Install")
                                 icon.name: acceso.cli ? "go-next-symbolic" : "download-symbolic"
-                                onClicked: acceso.cli ? root.ai("--iniciar-sesion " + acceso.modelData) : Qt.openUrlExternally(root.instalar[acceso.c.servicio])
+                                onClicked: acceso.cli ? root.ai("--iniciar-sesion " + root.sh(acceso.modelData)) : Qt.openUrlExternally(root.instalar[acceso.c.servicio])
                             }
                         }
                     }
@@ -789,7 +841,7 @@ PlasmoidItem {
                             PlasmaComponents.Button {
                                 required property string modelData
                                 text: "+ " + modelData
-                                onClicked: root.ai("--agregar-cuenta " + modelData)
+                                onClicked: root.ai("--agregar-cuenta " + root.sh(modelData))
                             }
                         }
                     }
@@ -805,6 +857,7 @@ PlasmoidItem {
                         titulo: "Close & Go"
                         subtitulo: root.t("Sigue trabajando con la tapa cerrada", "Keep working with the lid closed")
                         activo: root.closeGo
+                        bloqueado: root.closeGoOcupado
                         onCambiado: valor => root.cambiarCloseGo(valor)
                     }
                     Fila {
@@ -1267,21 +1320,21 @@ PlasmoidItem {
                                                 height: visible ? implicitHeight : 0
                                                 text: root.t("Iniciar sesión", "Sign in")
                                                 icon.name: "user-identity"
-                                                onTriggered: root.ai("--iniciar-sesion " + filaCuenta.modelData)
+                                                onTriggered: root.ai("--iniciar-sesion " + root.sh(filaCuenta.modelData))
                                             }
                                             PlasmaComponents.MenuItem {
                                                 visible: filaCuenta.c.sesion === true
                                                 height: visible ? implicitHeight : 0
                                                 text: root.t("Abrir en terminal", "Open in terminal")
                                                 icon.name: "utilities-terminal"
-                                                onTriggered: root.ai("--abrir-terminal " + filaCuenta.modelData)
+                                                onTriggered: root.ai("--abrir-terminal " + root.sh(filaCuenta.modelData))
                                             }
                                             PlasmaComponents.MenuItem {
                                                 visible: filaCuenta.usable
                                                 height: visible ? implicitHeight : 0
                                                 text: root.t("Usar en este equipo", "Use on this computer")
                                                 icon.name: "computer"
-                                                onTriggered: root.ai("--usar-cuenta " + filaCuenta.modelData)
+                                                onTriggered: root.ai("--usar-cuenta " + root.sh(filaCuenta.modelData))
                                             }
                                             PlasmaComponents.MenuItem {
                                                 text: root.t("Cerrar sesión y quitar", "Sign out and remove")
@@ -1315,7 +1368,7 @@ PlasmoidItem {
                                         text: root.t("Quitar", "Remove")
                                         onClicked: {
                                             filaCuenta.confirmar = false
-                                            root.ai("--eliminar-cuenta " + filaCuenta.modelData)
+                                            root.ai("--eliminar-cuenta " + root.sh(filaCuenta.modelData))
                                         }
                                     }
                                 }
@@ -1329,7 +1382,7 @@ PlasmoidItem {
                                 PlasmaComponents.Button {
                                     required property string modelData
                                     text: "+ " + modelData
-                                    onClicked: root.ai("--agregar-cuenta " + modelData)
+                                    onClicked: root.ai("--agregar-cuenta " + root.sh(modelData))
                                 }
                             }
                         }

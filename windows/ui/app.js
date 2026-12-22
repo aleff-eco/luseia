@@ -53,7 +53,7 @@ const ETIQUETAS_EN = {
     closeGoDescripcion: 'Keep working with the lid closed', autoInicio: 'Fresh Start', sistema: 'System',
     apariencia: 'Appearance', mostrar: 'Show', recursos: 'Resources', usado: 'Used', libre: 'Left', inicioWindows: 'Start with Windows',
     explicacion: 'Sends a tiny message when each window opens so your quota resets sooner.', cuentas: 'Accounts',
-    desde: 'From', hasta: 'Until', dias: 'Days', despertar: 'Wake the computer',
+    desde: 'From', hasta: 'Until', dias: 'Days',
     restablecer: 'Reset', restablecerAyuda: 'If something stops working, start over from scratch.',
     servicios: 'Accounts', anadirCuenta: 'Add account', panel: 'Tray', numero: 'Number', circulo: 'Circle',
     avisos: 'Alerts', avisosCelular: 'Phone alerts', avisosNtfy: 'With the free ntfy app', tema: 'Topic', copiar: 'Copy', probar: 'Test',
@@ -338,7 +338,6 @@ function pintarRenovar() {
     const r = estado.renovar;
     interruptor('renovar', r.activo);
     interruptor('renovar-config', r.activo);
-    interruptor('despertar', r.despertar);
     $('renovar').closest('.fila').querySelector('.fila-icono').classList.toggle('activo', Boolean(r.activo));
     $('renovar-resumen').textContent = !r.activo ? TEXTOS.resumen : r.proximo ? TEXTOS.proximo(cuando(r.proximo)) : TEXTOS.sinPendientes;
 
@@ -964,7 +963,6 @@ async function iniciar() {
             $('probar-avisos').disabled = false;
         }
     };
-    $('despertar').onclick = () => cambiarRenovar({despertar: estado.renovar.despertar !== true});
     $('desde').onchange = e => {
         const desde = Number(e.target.value);
         cambiarRenovar({desde, hasta: Math.max(estado.renovar.hasta ?? 24, desde + 1)});

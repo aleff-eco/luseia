@@ -134,7 +134,6 @@ Configúralo en la pestaña **Fresh Start** del engranaje:
 | Cuentas | Claude, Codex o ambas. Por defecto, las que tienen sesión iniciada; si eliges a mano, se respeta tu elección |
 | Desde / Hasta | Hora del primer inicio y hasta cuándo encadenar ventanas («Todo el día» llega a medianoche) |
 | Días | Días de la semana en que se activa |
-| Despertar el equipo | Solo Windows: enciende el equipo suspendido para el ping |
 | Vista previa | Las ventanas que resultan, por ejemplo `06:00–11:00 · 11:00–16:00 · 16:00–21:00` |
 
 Cómo funciona:
@@ -277,7 +276,7 @@ El detalle de qué sale de tu equipo, cómo se protege y cómo reportar una vuln
 ## Desinstalación
 
 - **Linux**: desde el repositorio, `bash install.sh --desinstalar`. Desactiva Close & Go y el Fresh Start y elimina los comandos, los iconos, la caché, los timers y la integración de KDE o GNOME.
-- **Windows**: desde «Aplicaciones instaladas». Restaura la statusline, la acción de la tapa y la tarea programada.
+- **Windows**: desde «Aplicaciones instaladas». Restaura la statusline y la acción de la tapa, y quita `luse` del PATH.
 
 ## Desarrollo
 

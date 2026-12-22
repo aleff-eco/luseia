@@ -53,11 +53,12 @@ class Cuentas(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.originales = {k: getattr(ai, k) for k in ("HOME", "CARPETA", "CUENTAS", "SERVICIOS", "RENOVAR", "CACHE",
-                                                       "ESTADO", "LOCAL", "binario", "en_uso")}
+                                                       "ESTADO", "LOCAL", "SIN_CLI", "binario", "en_uso")}
         ai.HOME = self.tmp
         ai.CARPETA = {"Claude": os.path.join(self.tmp, ".claude"), "Codex": os.path.join(self.tmp, ".codex")}
         for clave, nombre in (("CUENTAS", "cuentas.json"), ("SERVICIOS", "servicios.json"), ("RENOVAR", "renovar.json"),
-                              ("CACHE", "cache.json"), ("ESTADO", "estado.json"), ("LOCAL", "local.json")):
+                              ("CACHE", "cache.json"), ("ESTADO", "estado.json"), ("LOCAL", "local.json"),
+                              ("SIN_CLI", "sin-cli.json")):
             setattr(ai, clave, os.path.join(self.tmp, "cfg", nombre))
         ai.binario = lambda *_: None
         ai.en_uso = lambda _: False
@@ -119,6 +120,23 @@ class Cuentas(unittest.TestCase):
             os.environ["SHELL"] = anterior or ""
             ai.ruta_de_la_terminal.cache_clear()
         self.assertEqual(ai.leer(ai.RENOVAR, "rutas", "Codex"), cli)
+
+    def test_cli_ausente_se_recuerda(self):
+        shell = os.path.join(self.tmp, "shell")
+        marca = os.path.join(self.tmp, "llamadas")
+        with open(shell, "w") as f:
+            f.write(f"#!/bin/sh\necho x >> {marca}\n")
+        os.chmod(shell, 0o755)
+        anterior = os.environ.get("SHELL")
+        os.environ["SHELL"] = shell
+        try:
+            for _ in range(2):
+                ai.ruta_de_la_terminal.cache_clear()
+                self.assertIsNone(ai.ruta_de_la_terminal("Codex"))
+        finally:
+            os.environ["SHELL"] = anterior or ""
+            ai.ruta_de_la_terminal.cache_clear()
+        self.assertEqual(open(marca).read(), "x\n")
 
     def test_migra_servicios(self):
         self.claude(".claude", "Aleff", global_=True)
