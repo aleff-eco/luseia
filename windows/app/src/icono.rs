@@ -269,7 +269,15 @@ pub fn tema_claro() -> bool {
     r == 0 && dato == 1
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn tema_claro() -> bool {
+    std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "-g", "AppleInterfaceStyle"])
+        .output()
+        .is_ok_and(|s| !String::from_utf8_lossy(&s.stdout).trim().eq_ignore_ascii_case("dark"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn tema_claro() -> bool {
     false
 }

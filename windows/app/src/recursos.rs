@@ -5,6 +5,8 @@ pub struct Muestreo {
     sistema: Option<(u64, u64)>,
     propio: Option<(u64, std::time::Instant)>,
     gpu: Option<(isize, isize)>,
+    #[cfg(not(windows))]
+    equipo: Option<sysinfo::System>,
 }
 
 #[cfg(windows)]
@@ -172,6 +174,21 @@ pub fn medir(m: &mut Muestreo) -> Value {
 
 #[cfg(not(windows))]
 pub fn medir(m: &mut Muestreo) -> Value {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
     let _ = (&m.sistema, &m.propio, &m.gpu);
-    json!({"sistema": {}, "propio": {}})
+    if m.equipo.is_none() {
+        m.equipo = System::new().ok();
+    }
+    let Some(equipo) = m.equipo.as_mut() else { return json!({"sistema": {}, "propio": {}}) };
+    equipo.refresh_cpu_usage();
+    equipo.refresh_memory();
+    let nucleos = equipo.cpus().len().max(1) as f32;
+    let propio = sysinfo::get_current_pid().ok().and_then(|pid| {
+        equipo.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing().with_cpu().with_memory());
+        equipo.process(pid).map(|p| (p.cpu_usage() / nucleos, p.memory()))
+    });
+    json!({
+        "sistema": {"cpu": equipo.global_cpu_usage(), "usada": equipo.used_memory(), "total": equipo.total_memory()},
+        "propio": {"cpu": propio.map(|p| p.0), "ram": propio.map(|p| p.1)},
+    })
 }

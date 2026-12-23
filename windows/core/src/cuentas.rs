@@ -1,4 +1,4 @@
-use crate::{ping, rutas};
+use crate::{llavero, ping, rutas};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -81,10 +81,29 @@ pub fn credenciales(cuenta: &Cuenta) -> PathBuf {
     cuenta.dir.join(if cuenta.servicio == "Claude" { ".credentials.json" } else { "auth.json" })
 }
 
+fn servicio_llavero(servicio: &str, dir: &Path) -> Option<String> {
+    (cfg!(target_os = "macos") && servicio == "Claude").then(|| llavero::servicio(dir, *dir != rutas::home().join(".claude")))
+}
+
+fn credenciales_en(servicio: &str, dir: &Path) -> Option<Value> {
+    servicio_llavero(servicio, dir)
+        .and_then(|nombre| llavero::leer(&nombre).ok().flatten())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .or_else(|| rutas::leer(&dir.join(if servicio == "Claude" { ".credentials.json" } else { "auth.json" })))
+}
+
+pub fn leer_credenciales(cuenta: &Cuenta) -> Option<Value> {
+    credenciales_en(&cuenta.servicio, &cuenta.dir)
+}
+
+pub fn credenciales_modificadas(cuenta: &Cuenta) -> f64 {
+    let llavero = servicio_llavero(&cuenta.servicio, &cuenta.dir).and_then(|nombre| llavero::modificado(&nombre)).unwrap_or(0.0);
+    rutas::modificado(&credenciales(cuenta)).max(llavero)
+}
+
 fn tiene_sesion_en(servicio: &str, dir: &Path) -> bool {
-    let ruta = dir.join(if servicio == "Claude" { ".credentials.json" } else { "auth.json" });
     let claves = if servicio == "Claude" { ["claudeAiOauth", "accessToken"] } else { ["tokens", "access_token"] };
-    rutas::leer(&ruta)
+    credenciales_en(servicio, dir)
         .and_then(|v| v.get(claves[0]).and_then(|v| v.get(claves[1])).and_then(Value::as_str).map(str::to_string))
         .is_some_and(|token| !token.is_empty())
 }
@@ -168,7 +187,7 @@ pub fn variable_necesaria(cuenta: &Cuenta) -> bool {
 }
 
 fn identidad_claude(cuenta: &Cuenta) -> Identidad {
-    let sesion = rutas::leer(&credenciales(cuenta)).map(|v| v["claudeAiOauth"].clone()).unwrap_or_default();
+    let sesion = leer_credenciales(cuenta).map(|v| v["claudeAiOauth"].clone()).unwrap_or_default();
     let cuenta_sesion = sesion.get("accountUuid").and_then(Value::as_str).filter(|s| !s.is_empty());
     let mut archivos = vec![cuenta.dir.join(".claude.json")];
     if !variable_necesaria(cuenta) {
@@ -464,6 +483,9 @@ pub fn eliminar(id: &str) -> Value {
 fn cerrar_y_borrar(cuenta: &Cuenta, cfg: &crate::renovar::Config) {
     ping::cerrar_sesion(cuenta, cfg);
     let _ = fs::remove_file(credenciales(cuenta));
+    if let Some(nombre) = servicio_llavero(&cuenta.servicio, &cuenta.dir) {
+        let _ = llavero::borrar(&nombre);
+    }
     if cuenta.creada && !predeterminada(cuenta) {
         let _ = fs::remove_dir_all(&cuenta.dir);
     }
@@ -530,7 +552,7 @@ fn alinear_identidad(cuenta: &Cuenta) {
     if cuenta.servicio != "Claude" || variable_necesaria(cuenta) {
         return;
     }
-    let Some(uuid) = rutas::leer(&credenciales(cuenta)).and_then(|v| v["claudeAiOauth"]["accountUuid"].as_str().map(str::to_string)) else {
+    let Some(uuid) = leer_credenciales(cuenta).and_then(|v| v["claudeAiOauth"]["accountUuid"].as_str().map(str::to_string)) else {
         return;
     };
     let de = |archivo: &Path| rutas::leer(archivo).map(|v| v["oauthAccount"].clone()).filter(|o| o["accountUuid"].as_str() == Some(uuid.as_str()));
@@ -576,13 +598,23 @@ fn intercambiar_oauth(a: &Path, b: &Path) -> std::io::Result<()> {
 
 fn intercambiar_credenciales(a: &Cuenta, b: &Cuenta) -> std::io::Result<()> {
     intercambiar_archivos(&credenciales(a), &credenciales(b))?;
-    if a.servicio == "Claude" {
-        if let Err(error) = intercambiar_oauth(&ruta_identidad_claude(a), &ruta_identidad_claude(b)) {
-            let _ = intercambiar_archivos(&credenciales(a), &credenciales(b));
+    if a.servicio != "Claude" {
+        return Ok(());
+    }
+    let llaveros = servicio_llavero(&a.servicio, &a.dir).zip(servicio_llavero(&b.servicio, &b.dir));
+    let deshacer = |llavero_cambiado: bool| {
+        if let Some((la, lb)) = llaveros.as_ref().filter(|_| llavero_cambiado) {
+            let _ = llavero::intercambiar(la, lb);
+        }
+        let _ = intercambiar_archivos(&credenciales(a), &credenciales(b));
+    };
+    if let Some((la, lb)) = &llaveros {
+        if let Err(error) = llavero::intercambiar(la, lb) {
+            deshacer(false);
             return Err(error);
         }
     }
-    Ok(())
+    intercambiar_oauth(&ruta_identidad_claude(a), &ruta_identidad_claude(b)).inspect_err(|_| deshacer(true))
 }
 
 fn promover_a_predeterminada(cuentas: &mut [Cuenta], posicion: usize, dir: PathBuf) -> std::io::Result<()> {
@@ -613,7 +645,8 @@ fn procesos_en_ejecucion(servicio: &str) -> bool {
 fn es_cli(base: &str, nombre: &str, ruta: &str, linea: &str) -> bool {
     let paquete = if base == "claude" { "@anthropic-ai/claude-code" } else { "@openai/codex" };
     let escritorio = ["/anthropicclaude/", "/windowsapps/claude_", "/claude/claude-code/", "/claude.app/"];
-    (nombre == base && !escritorio.iter().any(|parte| ruta.contains(parte))) || (nombre == "node" && linea.contains(paquete))
+    let nativa = base == "claude" && ruta.contains("/share/claude/versions/");
+    (nombre == base && !escritorio.iter().any(|parte| ruta.contains(parte))) || nativa || (nombre == "node" && linea.contains(paquete))
 }
 
 pub fn usar(id: &str) -> Result<Value, String> {
@@ -681,6 +714,7 @@ mod tests {
         assert!(super::es_cli("claude", "claude", "/home/a/.local/bin/claude", ""));
         assert!(!super::es_cli("claude", "claude", "c:/users/a/appdata/local/anthropicclaude/app-1/claude.exe", ""));
         assert!(!super::es_cli("claude", "claude", "/applications/claude.app/contents/macos/claude", ""));
+        assert!(super::es_cli("claude", "2.1.348", "/users/a/.local/share/claude/versions/2.1.348", ""));
         assert!(super::es_cli("claude", "node", "", "node C:/npm/node_modules/@anthropic-ai/claude-code/cli.js"));
         assert!(super::es_cli("codex", "node", "", "node /usr/lib/node_modules/@openai/codex/bin/codex.js"));
         assert!(!super::es_cli("codex", "node", "", "node server.js"));

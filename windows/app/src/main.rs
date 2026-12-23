@@ -17,6 +17,7 @@ use tauri_plugin_positioner::{Position, WindowExt};
 use tauri_plugin_updater::UpdaterExt;
 
 const ANCHO: f64 = 360.0;
+const INICIO: &str = if cfg!(target_os = "macos") { "Abrir al iniciar sesión" } else { "Iniciar con Windows" };
 const ENLACES: [(&str, &str); 5] = [
     ("github", "https://github.com/aleff-eco"),
     ("portafolio", "https://www.devaleff.com/"),
@@ -93,7 +94,13 @@ fn ventana(app: &AppHandle) -> Option<WebviewWindow> {
 
 fn colocar(app: &AppHandle, w: &WebviewWindow) {
     let compartido = app.state::<Compartido>();
-    let posicion = if compartido.bandeja_conocida.load(Ordering::Relaxed) { Position::TrayCenter } else { Position::BottomRight };
+    let posicion = if compartido.bandeja_conocida.load(Ordering::Relaxed) {
+        Position::TrayCenter
+    } else if cfg!(target_os = "macos") {
+        Position::TopRight
+    } else {
+        Position::BottomRight
+    };
     let _ = w.move_window(posicion);
 }
 
@@ -266,7 +273,12 @@ fn mantener_close_go(app: AppHandle, activo: Arc<AtomicBool>) {
                 let _ = app.emit("close_go", false);
             }
         }
-        closego::mantener_despierto(false);
+        let otro_activo = bloquear(&app.state::<Compartido>().closego)
+            .as_ref()
+            .is_some_and(|actual| !Arc::ptr_eq(actual, &activo) && actual.load(Ordering::Relaxed));
+        if !otro_activo {
+            closego::mantener_despierto(false);
+        }
     });
 }
 
@@ -359,7 +371,7 @@ async fn restablecer(app: AppHandle) -> Value {
         let estado = renovar::restablecer();
         let _ = rutas::guardar(&rutas::preferencias(), &json!({"libre": false, "circulo": false}));
         if let Err(error) = app.autolaunch().enable() {
-            errores::registrar("Iniciar con Windows", &error.to_string());
+            errores::registrar(INICIO, &error.to_string());
         }
         actualizar_bandeja(&app, &uso::consultar(false, false));
         despertar(&compartido);
@@ -503,7 +515,9 @@ fn abrir_url(url: &str) -> Result<(), String> {
             .spawn()
             .map_err(|e| e.to_string())?;
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/open").arg(url).spawn().map_err(|e| e.to_string())?;
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = url;
     Ok(())
 }
@@ -522,7 +536,7 @@ fn abrir(destino: String) -> Result<(), String> {
 
 #[tauri::command]
 fn info(app: AppHandle) -> Value {
-    let carpeta = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let carpeta = rutas::exe().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     json!({
         "version": app.package_info().version.to_string(),
         "nueva": bloquear(&app.state::<Compartido>().version_nueva).clone(),
@@ -550,7 +564,7 @@ async fn guardar_preferencias(app: AppHandle, cambios: Value) -> Value {
         if let Some(inicio) = cambios["inicio"].as_bool() {
             let resultado = if inicio { app.autolaunch().enable() } else { app.autolaunch().disable() };
             if let Err(error) = resultado {
-                errores::registrar("Iniciar con Windows", &error.to_string());
+                errores::registrar(INICIO, &error.to_string());
             }
         }
         let _ = rutas::guardar(&rutas::preferencias(), &p);
@@ -638,11 +652,13 @@ fn main() {
             salir
         ])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
             closego::desactivar();
             if !rutas::preferencias().exists() {
                 if let Err(error) = handle.autolaunch().enable() {
-                    errores::registrar("Iniciar con Windows", &error.to_string());
+                    errores::registrar(INICIO, &error.to_string());
                 }
                 if let Some(exe) = statusline::ejecutable() {
                     let _ = statusline::instalar(&exe);

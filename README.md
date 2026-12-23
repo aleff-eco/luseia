@@ -3,7 +3,7 @@
 <h1 align="center">LUSE</h1>
 
 <p align="center">
-  Tu uso de <b>Claude Code</b> y <b>Codex</b> en el panel de Linux o en la bandeja de Windows.<br>
+  Tu uso de <b>Claude Code</b> y <b>Codex</b> en el panel de Linux, en la bandeja de Windows o en la barra de menús de macOS.<br>
   Arranca tus cuotas antes de empezar a trabajar y deja a tus agentes trabajando con la tapa cerrada.
 </p>
 
@@ -13,6 +13,7 @@
   <a href="LICENSE"><img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-22c55e"></a>
   <img alt="Linux" src="https://img.shields.io/badge/Linux-KDE%20%C2%B7%20GNOME%20%C2%B7%20XFCE%20%C2%B7%20Cinnamon%20%C2%B7%20MATE-64748b">
   <img alt="Windows 10 y 11" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-64748b">
+  <img alt="macOS 11 o posterior" src="https://img.shields.io/badge/macOS-11%2B-64748b">
   <img alt="Visitas" src="https://visitor-badge.laobi.icu/badge?page_id=aleff-eco.luseia&left_text=visitas&right_color=%233b82f6">
 </p>
 
@@ -46,8 +47,10 @@
 | **XFCE, Waybar, Polybar, i3** | ✅ | ✅ | ✅* | ✅ | Terminal | Comando para el panel |
 | **Servidor sin escritorio** | ✅ | ✅ | – | ✅ | Terminal | `luse` y `luse avisos` |
 | **Windows 10 y 11** (beta) | ✅ | ✅ | ✅ | ✅ | ✅ | Icono en la bandeja |
+| **macOS 11 o posterior** (beta) | ✅ | ✅ | ✅ | ✅ | ✅** | Icono en la barra de menús |
 
 \* Close & Go ajusta automáticamente KDE, GNOME, XFCE, Cinnamon y MATE; en otros entornos bloquea la suspensión con `systemd-inhibit` o `elogind-inhibit`.
+\** En macOS, los recursos muestran CPU y RAM; la GPU no está disponible.
 
 Funciona con o sin systemd (Alpine, Void, Gentoo con OpenRC, Devuan…) y también en servidores sin escritorio; consulta [Servidor](#servidor).
 
@@ -121,6 +124,16 @@ Descarga el instalador de la [última versión](https://github.com/aleff-eco/lus
 
 El instalador también agrega el comando `luse` a la terminal (PowerShell o CMD): `luse`, `luse -v`, `luse login`, `luse cuentas`, `luse fresh-start` y `luse avisos` funcionan igual que en Linux. Abre una terminal nueva después de instalar para que lo encuentre.
 
+### macOS
+
+En la Terminal:
+
+```bash
+curl -fsSL https://github.com/aleff-eco/luseia/releases/latest/download/macos.sh | sh
+```
+
+Descarga la versión para tu Mac (Apple Silicon o Intel), comprueba su SHA256, la instala en `~/Applications/LUSE.app` y la abre; no pide permisos de administrador. LUSE no tiene firma de Apple, por eso se instala desde la terminal: así macOS no la bloquea como haría con una descarga desde el navegador. Aparece en la barra de menús, se abre al iniciar sesión, conecta la statusline de Claude Code y agrega el comando `luse` en `~/.local/bin`. Para actualizar, LUSE avisa en el panel o vuelve a ejecutar el mismo comando.
+
 ## Fresh Start
 
 La ventana de 5 horas empieza con tu primer mensaje. Si empiezas a trabajar a las 8 pero LUSE la abre a las 6, se reinicia a las 11 en vez de a las 13, y sigue encadenando ventanas (11:00, 16:00…) mientras estés dentro del horario.
@@ -154,6 +167,7 @@ Activa el interruptor en el panel (o `close-go on`) y cierra la tapa: la pantall
 - En Linux bloquea la suspensión con `systemd-inhibit` (o `elogind-inhibit` sin systemd) y ajusta temporalmente el gestor de energía de KDE, XFCE, Cinnamon o MATE para que la tapa solo apague la pantalla.
 - Con la tapa cerrada y sin cargador pasa al perfil de ahorro de energía; al abrir la tapa o conectar el cargador vuelve a tu perfil.
 - En Windows cambia la acción de la tapa a «No hacer nada» con `powercfg`, mantiene el equipo despierto y apaga la pantalla en cuanto cierras la tapa.
+- En macOS usa `pmset disablesleep`. La primera vez pide tu contraseña para crear una regla en `/etc/sudoers.d/luse` que solo permite ese comando; después ya no la pide.
 - En todos los sistemas la pantalla se apaga al cerrar la tapa, salvo que tengas un monitor externo conectado: así sigues trabajando en él.
 - Al desactivarlo restaura tu configuración. Se apaga solo si la batería baja al 10% sin cargador y no se mantiene tras reiniciar.
 - Solo aparece en equipos con tapa. En una computadora de escritorio, la página de información (ⓘ) lo marca como no disponible.
@@ -224,7 +238,7 @@ En Linux el widget vive dentro del proceso del panel y no se puede medir aparte.
 
 ## Restablecer
 
-Si algo deja de funcionar, abre la información (ⓘ) y pulsa **Restablecer** (pide confirmación). Cierra todas las sesiones de Claude y Codex del equipo (también las carpetas `.claude-N` y `.codex-N` que no estén en la lista), apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows además vuelve a conectar la statusline de Claude Code.
+Si algo deja de funcionar, abre la información (ⓘ) y pulsa **Restablecer** (pide confirmación). Cierra todas las sesiones de Claude y Codex del equipo (también las carpetas `.claude-N` y `.codex-N` que no estén en la lista), apaga Close & Go y el Fresh Start, quita sus timers, borra la caché y el estado y vuelve a los valores de fábrica, conservando las rutas detectadas de `claude` y `codex`. En Windows y macOS además vuelve a conectar la statusline de Claude Code.
 
 ## Terminal
 
@@ -258,11 +272,11 @@ Codex: sesión 3% (reinicia 15:10) · semana 22%
 | `luse --restablecer` | Vuelve a los valores de fábrica |
 | `close-go on` · `off` · `estado` · `soporte` | Activa, desactiva o consulta Close & Go, o revisa si el equipo tiene tapa |
 
-En Windows están los mismos comandos salvo `--waybar`, `--genmon`, `--recursos` y `close-go`.
+En Windows y macOS están los mismos comandos salvo `--waybar`, `--genmon`, `--recursos` y `close-go`.
 
 ## Cómo funciona y privacidad
 
-LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` y `~/.codex/auth.json` y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens, no tiene servidores propios ni telemetría; solo si activas los avisos, manda a ntfy el texto de cada aviso. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
+LUSE lee las credenciales que Claude Code y Codex ya guardan en `~/.claude/.credentials.json` (en macOS, en el Llavero, con la misma herramienta `security` que usa Claude Code) y `~/.codex/auth.json`, y consulta los mismos datos que muestran `/usage` en Claude Code y `/status` en Codex. No renueva tokens, no tiene servidores propios ni telemetría; solo si activas los avisos, manda a ntfy el texto de cada aviso. El Fresh Start, solo si lo activas, envía un «Di ok» a Claude o a Codex con su propia CLI, igual que si lo escribieras tú.
 
 - Para Claude, la fuente principal es la statusline de Claude Code: el instalador añade `luse --statusline` a `~/.claude/settings.json` (encadenando la tuya si ya tenías una) y cada respuesta actualiza el uso sin peticiones extra. La API solo se consulta cuando ese dato tiene más de 10 minutos.
 - Las consultas de red se hacen como máximo cada 5 minutos por servicio y se guardan en `~/.cache/luse/uso.json`.
@@ -277,6 +291,7 @@ El detalle de qué sale de tu equipo, cómo se protege y cómo reportar una vuln
 
 - **Linux**: desde el repositorio, `bash install.sh --desinstalar`. Desactiva Close & Go y el Fresh Start y elimina los comandos, los iconos, la caché, los timers y la integración de KDE o GNOME.
 - **Windows**: desde «Aplicaciones instaladas». Restaura la statusline y la acción de la tapa, y quita `luse` del PATH.
+- **macOS**: `curl -fsSL https://github.com/aleff-eco/luseia/releases/latest/download/macos.sh | sh -s -- --desinstalar`. Restaura la statusline y el reposo, quita el comando `luse`, el inicio automático y la regla de Close & Go (esta última pide tu contraseña).
 
 ## Desarrollo
 
@@ -285,9 +300,16 @@ python3 -m unittest discover -s pruebas      # lógica de Linux
 cd windows && cargo test -p luse-core        # lógica de Windows, con los mismos casos
 ```
 
-Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI.
+Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI. En macOS es igual, sin `.exe`, y `npx @tauri-apps/cli build` genera `LUSE.app`.
 
-Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta el instalador de Windows como artefacto; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+Los casos de [pruebas/casos-renovar.json](pruebas/casos-renovar.json) se comparten entre Python y Rust para que ambas versiones decidan igual. GitHub Actions ejecuta las pruebas en cada push y pull request y adjunta los instaladores de Windows y macOS como artefactos; al subir una etiqueta `v*` crea un borrador del release con los instaladores, que se publica desde GitHub.
+
+## Novedades de la 1.4.0
+
+- **LUSE llega a macOS** (beta): icono en la barra de menús, multicuentas con el Llavero, Fresh Start, Close & Go, avisos, recursos y el comando `luse`. Se instala con un comando en la Terminal.
+- **Windows deja de parecer sospechoso para el antivirus:** ya no crea una tarea programada ni abre PowerShell oculto. El comando de la terminal se instala como `luse.exe` y el PATH se edita sin scripts. Por eso desaparece «Despertar el equipo» del Fresh Start: ahora corre mientras LUSE está abierto.
+- **Más estable en los tres sistemas:** las credenciales y la configuración se escriben de forma atómica y conservan sus permisos; si un cambio de cuenta falla a la mitad, se deshace; la app ya no se congela al editar cuentas.
+- Cambiar de cuenta detecta mejor si Claude Code o Codex siguen abiertos y ya no confunde Claude Code con la app de escritorio de Claude.
 
 ## Novedades de la 1.3.7
 

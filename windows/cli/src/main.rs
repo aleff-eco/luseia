@@ -26,12 +26,14 @@ fn cuando(ts: f64) -> String {
 }
 
 fn ayuda() -> ExitCode {
+    let env = if cfg!(windows) { "luse env <id> | iex" } else { "eval \"$(luse env <id>)\"" };
     println!(
         "{}",
         tx(
             "Uso: luse [-v] [--json] [--forzar]\n     luse login [claude|codex|<id>]\n     luse terminal <claude|codex|id>    luse env <id> | iex\n     luse cuentas [agregar claude|codex] [nombre <id> [texto]] [login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]\n     luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|L,X,V|todos] [--cuentas claude,codex]\n     luse avisos [on|off|probar] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] [--eventos estado,fresh,fallo,uso,listo,sesion]",
             "Usage: luse [-v] [--json] [--force]\n       luse login [claude|codex|<id>]\n       luse terminal <claude|codex|id>    luse env <id> | iex\n       luse cuentas [agregar claude|codex] [nombre <id> [text]] [login|usar|eliminar|on|off|mostrar|ocultar|subir|bajar <id>]\n       luse fresh-start [on|off] [--desde 6] [--hasta 18|todo] [--dias L-V|0-4|todos] [--cuentas claude,codex]\n       luse avisos [on|off|test] [--servidor URL] [--tema X] [--token X] [--umbrales 80,95,100] [--eventos estado,fresh,fallo,uso,listo,sesion]",
         )
+        .replace("luse env <id> | iex", env)
     );
     ExitCode::SUCCESS
 }
@@ -109,7 +111,7 @@ fn terminal(args: &[String], imprimir: bool) -> ExitCode {
         return ExitCode::FAILURE;
     };
     if imprimir {
-        println!("{}", ping::entorno_powershell(&cuenta, &ruta));
+        println!("{}", ping::entorno_terminal(&cuenta, &ruta));
         return ExitCode::SUCCESS;
     }
     match ping::abrir_terminal(&cuenta.id, &cfg) {

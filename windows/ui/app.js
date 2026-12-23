@@ -2,6 +2,7 @@ const {invoke} = window.__TAURI__.core;
 const {listen} = window.__TAURI__.event;
 
 const es = (navigator.language || '').startsWith('es');
+const mac = /Mac OS X/.test(navigator.userAgent);
 const TEXTOS = es ? {
     cabecera: 'LUSE', configuracion: 'Configuración', sesion: 'Sesión', semana: 'Semana',
     restablecer: 'Restablecer', confirmar: 'Confirmar', restablecerAyuda: 'Si algo deja de funcionar, vuelve a empezar desde cero.',
@@ -406,8 +407,8 @@ function pintarAvisos() {
     ajustarAlto();
 }
 
-const METRICAS = ['cpu', 'ram', 'gpu'];
-const metricaVisible = m => estado.prefs[m] !== false;
+const METRICAS = mac ? ['cpu', 'ram'] : ['cpu', 'ram', 'gpu'];
+const metricaVisible = m => METRICAS.includes(m) && estado.prefs[m] !== false;
 
 function pintarServiciosConfiguracion() {
     const entradas = Object.entries(estado.cuentas);
@@ -910,6 +911,11 @@ async function iniciar() {
         document.documentElement.lang = 'en';
         for (const e of document.querySelectorAll('[data-t]'))
             e.textContent = ETIQUETAS_EN[e.dataset.t] ?? e.textContent;
+    }
+    if (mac) {
+        TEXTOS.inicioWindows = es ? 'Abrir al iniciar sesión' : 'Open at login';
+        document.querySelector('[data-t="inicioWindows"]').textContent = TEXTOS.inicioWindows;
+        document.querySelector('#metricas [data-metrica="gpu"]').hidden = true;
     }
     for (const nombre of ['notaNtfy', 'notaQr'])
         document.querySelector(`[data-t="${nombre}"]`).textContent = TEXTOS[nombre];

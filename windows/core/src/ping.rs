@@ -39,7 +39,7 @@ fn carpetas() -> Vec<PathBuf> {
     }
     v.push(home.join("scoop").join("shims"));
     if !cfg!(windows) {
-        v.extend(["/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+        v.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
     }
     v
 }
@@ -81,9 +81,63 @@ pub fn iniciar_sesion(id: &str, cfg: &Config) -> Result<(), String> {
     powershell_visible(&format!("& {} --login {}", literal(&exe.to_string_lossy()), literal(id)), None)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn iniciar_sesion(id: &str, cfg: &Config) -> Result<(), String> {
+    let cuenta = cuentas::buscar(id).ok_or("cuenta")?;
+    let _ = binario(&cuenta.servicio, cfg).ok_or("cli")?;
+    let exe = rutas::exe().ok_or("exe")?;
+    terminal_mac(&format!("exec {} --login {}", sh(&exe.to_string_lossy()), sh(id)))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn iniciar_sesion(_id: &str, _cfg: &Config) -> Result<(), String> {
     Err("en Linux el inicio de sesión lo abre luse".into())
+}
+
+fn sh(texto: &str) -> String {
+    format!("'{}'", texto.replace('\'', "'\\''"))
+}
+
+fn entorno_sh(cuenta: &cuentas::Cuenta, ruta: &std::path::Path) -> String {
+    let entorno = if cuentas::variable_necesaria(cuenta) {
+        format!("export {}={}", variable(cuenta), sh(&cuenta.dir.to_string_lossy()))
+    } else {
+        format!("unset {}", variable(cuenta))
+    };
+    let carpeta = ruta.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("{entorno}\nexport PATH={}:\"$PATH\"", sh(&carpeta))
+}
+
+pub fn entorno_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path) -> String {
+    if cfg!(windows) { entorno_powershell(cuenta, ruta) } else { entorno_sh(cuenta, ruta) }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn guion_sh(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str) -> String {
+    format!(
+        "{}\nprintf '\\033]0;%s\\007' {}\nprintf '%s\\n' {}\nexec {}",
+        entorno_sh(cuenta, ruta),
+        sh(titulo),
+        sh(&format!("{titulo} · {}", cuenta.dir.to_string_lossy())),
+        sh(&ruta.to_string_lossy())
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn terminal_mac(guion: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = rutas::cache().join("terminal");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ruta = dir.join(format!("{}-{}.command", std::process::id(), (rutas::ahora() * 1000.0) as u64));
+    std::fs::write(&ruta, format!("#!/bin/sh\nrm -f \"$0\"\n{guion}\n")).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    let estado = Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&ruta).status().map_err(|e| e.to_string())?;
+    if estado.success() {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(&ruta);
+        Err("Terminal no se abrió".into())
+    }
 }
 
 fn literal(texto: &str) -> String {
@@ -105,10 +159,10 @@ pub fn abrir_terminal(id: &str, cfg: &Config) -> Result<(), String> {
     let cuenta = cuentas::buscar(id).ok_or("cuenta")?;
     let ruta = binario(&cuenta.servicio, cfg).ok_or("cli")?;
     let titulo = cuentas::titulo(id);
-    let guion = guion_terminal(&cuenta, &ruta, &titulo);
-    lanzar_terminal(&cuenta, &guion)
+    lanzar_terminal(&cuenta, &ruta, &titulo)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn guion_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str) -> String {
     let titulo = titulo.replace('"', "");
     format!(
@@ -121,12 +175,17 @@ fn guion_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str
 }
 
 #[cfg(windows)]
-fn lanzar_terminal(cuenta: &cuentas::Cuenta, guion: &str) -> Result<(), String> {
-    powershell_visible(guion, Some(cuenta))
+fn lanzar_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str) -> Result<(), String> {
+    powershell_visible(&guion_terminal(cuenta, ruta, titulo), Some(cuenta))
 }
 
-#[cfg(not(windows))]
-fn lanzar_terminal(_cuenta: &cuentas::Cuenta, _guion: &str) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+fn lanzar_terminal(cuenta: &cuentas::Cuenta, ruta: &std::path::Path, titulo: &str) -> Result<(), String> {
+    terminal_mac(&guion_sh(cuenta, ruta, titulo))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn lanzar_terminal(_cuenta: &cuentas::Cuenta, _ruta: &std::path::Path, _titulo: &str) -> Result<(), String> {
     Err("en Linux la terminal la abre luse".into())
 }
 
@@ -348,6 +407,9 @@ mod tests {
         assert!(guion.starts_with(&linea) && guion.ends_with("; & '/opt/bin/claude'"));
         let predeterminada = cuentas::Cuenta { dir: rutas::home().join(".codex"), servicio: "Codex".into(), ..cuenta.clone() };
         assert!(entorno_powershell(&predeterminada, std::path::Path::new("/opt/bin/codex")).starts_with("Remove-Item Env:CODEX_HOME"));
+        let guion = guion_sh(&cuenta, std::path::Path::new("/opt/bin/claude"), "Claude · AN");
+        assert!(guion.starts_with("export CLAUDE_CONFIG_DIR='/tmp/o'\\''brien/.claude-3'\nexport PATH='/opt/bin':\"$PATH\"\n"));
+        assert!(guion.ends_with("\nexec '/opt/bin/claude'"));
         let otra = cuentas::Cuenta { dir: PathBuf::from("/datos/claude"), id: "Claude".into(), ..cuenta };
         assert!(entorno_powershell(&otra, std::path::Path::new("/opt/bin/claude")).starts_with("$env:CLAUDE_CONFIG_DIR = '/datos/claude'"));
     }

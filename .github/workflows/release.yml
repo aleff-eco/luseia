@@ -18,7 +18,7 @@ jobs:
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="LUSE $TAG" \
-              -f body="Instalador para Windows 10 y 11. En Linux, instala desde el repositorio con install.sh." \
+              -f body="Instalador para Windows 10 y 11. En macOS 11 o posterior: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/macos.sh | sh. En Linux, instala desde el repositorio con install.sh." \
               -F draft=true --jq .id)
           fi
 
@@ -56,8 +56,57 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" (Get-ChildItem windows/target/${{ matrix.target }}/release/bundle/nsis/* -Include *.exe,*.sig).FullName --clobber --repo $env:GITHUB_REPOSITORY
 
+  macos:
+    needs: borrador
+    runs-on: macos-26
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: aarch64
+          - target: x86_64-apple-darwin
+            arch: x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: windows
+      - run: cargo test -p luse-core --locked
+        working-directory: windows
+      - name: Compilar luse para la terminal
+        working-directory: windows
+        run: |
+          cargo build -p luse-cli --release --locked --target ${{ matrix.target }}
+          mkdir -p app/binaries
+          cp target/${{ matrix.target }}/release/luse-cli app/binaries/luse-cli-${{ matrix.target }}
+      - name: Compilar app
+        working-directory: windows/app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx --yes @tauri-apps/cli@2.13.0 build --target ${{ matrix.target }} --config tauri.release.conf.json
+      - name: Subir app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd windows/target/${{ matrix.target }}/release/bundle/macos
+          codesign --verify --deep --strict LUSE.app
+          mv LUSE.app.tar.gz LUSE_${{ matrix.arch }}.app.tar.gz
+          mv LUSE.app.tar.gz.sig LUSE_${{ matrix.arch }}.app.tar.gz.sig
+          shasum -a 256 LUSE_${{ matrix.arch }}.app.tar.gz > LUSE_${{ matrix.arch }}.app.tar.gz.sha256
+          gh release upload "${{ github.ref_name }}" LUSE_${{ matrix.arch }}.app.tar.gz* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Subir instalador
+        if: matrix.arch == 'aarch64'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" macos.sh --clobber --repo "$GITHUB_REPOSITORY"
+
   actualizador:
-    needs: windows
+    needs: [windows, macos]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -67,10 +116,11 @@ jobs:
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.sig' -D firmas
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           plataforma() {
-            f=$(ls firmas/*_"$1"-setup.exe.sig)
+            f=$(ls firmas/$1)
             jq -n --arg s "$(cat "$f")" --arg u "$base/$(basename "$f" .sig)" '{signature: $s, url: $u}'
           }
           jq -n --arg v "${TAG#v}" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --argjson x "$(plataforma x64)" --argjson a "$(plataforma arm64)" \
-            '{version: $v, pub_date: $d, platforms: {"windows-x86_64": $x, "windows-aarch64": $a}}' > latest.json
+            --argjson x "$(plataforma '*_x64-setup.exe.sig')" --argjson a "$(plataforma '*_arm64-setup.exe.sig')" \
+            --argjson mx "$(plataforma 'LUSE_x64.app.tar.gz.sig')" --argjson ma "$(plataforma 'LUSE_aarch64.app.tar.gz.sig')" \
+            '{version: $v, pub_date: $d, platforms: {"windows-x86_64": $x, "windows-aarch64": $a, "darwin-x86_64": $mx, "darwin-aarch64": $ma}}' > latest.json
           gh release upload "$TAG" latest.json --clobber -R "$GITHUB_REPOSITORY"
