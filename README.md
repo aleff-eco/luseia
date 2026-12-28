@@ -33,7 +33,7 @@
 - **Avisos al celular** con la app gratuita [ntfy](https://ntfy.sh): Fresh Start, uso al 80/95/100 %, refresco listo y sesión vencida.
 - **Varias cuentas**: usa una sola cuenta o varias de Claude y de Codex, cada una con sus iniciales junto al icono. Añade, cambia la cuenta de la terminal o cierra sesión con un clic.
 - **Inicio de sesión en un clic**: si Claude o Codex no tienen sesión o se venció, el panel lo indica y muestra un botón que abre su inicio de sesión oficial (o cómo instalarlos).
-- Dos diseños (número o círculo con el logo, también en la bandeja de Windows) y porcentaje usado o libre.
+- Dos diseños (número o círculo con el logo, también en la bandeja de Windows y la barra de menús de macOS) y porcentaje usado o libre.
 - Ligero: sin dependencias externas de Python, con caché y respeto de los límites de consulta.
 - En español o inglés según el idioma del sistema.
 
@@ -229,10 +229,10 @@ $ luse cuentas subir Claude-2
 
 La parte inferior del panel muestra una tabla con CPU, RAM y GPU del sistema y de LUSE. Solo se mide con el panel abierto, cada 2 segundos; cerrado no consume nada.
 
-| Fuente | KDE | GNOME | Windows |
-|---|---|---|---|
-| Sistema | Sensores de Plasma | `/proc`, `gpu_busy_percent` (AMD) o `nvidia-smi` | Contadores de rendimiento |
-| LUSE | Comando `luse`: CPU y GPU medias de la última hora y pico de RAM | Igual que KDE | La app completa, incluido WebView2 |
+| Fuente | KDE | GNOME | Windows | macOS |
+|---|---|---|---|---|
+| Sistema | Sensores de Plasma | `/proc`, `gpu_busy_percent` (AMD) o `nvidia-smi` | Contadores de rendimiento | CPU y RAM |
+| LUSE | Comando `luse`: CPU y GPU medias de la última hora y pico de RAM | Igual que KDE | La app completa, incluido WebView2 | El proceso principal de LUSE, sin la vista web |
 
 En Linux el widget vive dentro del proceso del panel y no se puede medir aparte. En GNOME con gráficos Intel la GPU del sistema aparece como «–».
 
@@ -297,7 +297,7 @@ El detalle de qué sale de tu equipo, cómo se protege y cómo reportar una vuln
 
 ```bash
 python3 -m unittest discover -s pruebas      # lógica de Linux
-cd windows && cargo test -p luse-core        # lógica de Windows, con los mismos casos
+cd windows && cargo test -p luse-core        # lógica de Windows y macOS, con los mismos casos
 ```
 
 Para compilar el instalador de Windows en local, compila antes el comando de la terminal y cópialo a `windows/app/binaries/luse-cli-<target>.exe`, como hace el CI. En macOS es igual, sin `.exe`, y `npx @tauri-apps/cli build` genera `LUSE.app`.
